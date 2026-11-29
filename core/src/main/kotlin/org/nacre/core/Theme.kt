@@ -14,6 +14,8 @@ object Palette {
     val Mist = Color(0xFFE6E6E3)
     val Paper = Color(0xFFFAFAF7)
     val Silver = Color(0xFFC7C7CC)
+    val Frost = Color(0xFFDDE3EA)
+    val Slate = Color(0xFF2A3038)
 }
 
 private val LightColors = lightColorScheme(
@@ -45,7 +47,7 @@ private val LightColors = lightColorScheme(
     surfaceContainerLow = Palette.Paper,
     surfaceContainer = Palette.Mist,
     surfaceContainerHigh = Palette.Mist,
-    surfaceContainerHighest = Palette.Mist,
+    surfaceContainerHighest = Palette.Mist
 )
 
 private val DarkColors = darkColorScheme(
@@ -77,7 +79,7 @@ private val DarkColors = darkColorScheme(
     surfaceContainerLow = Palette.Ink,
     surfaceContainer = Palette.Graphite,
     surfaceContainerHigh = Palette.Graphite,
-    surfaceContainerHighest = Palette.Graphite,
+    surfaceContainerHighest = Palette.Graphite
 )
 
 @Composable
