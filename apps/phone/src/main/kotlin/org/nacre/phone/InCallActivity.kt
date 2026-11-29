@@ -229,6 +229,12 @@ private fun Caller(
             textAlign = TextAlign.Center,
         )
     }
+    Text(
+        "Calls are not encrypted and can be intercepted",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.outline,
+        textAlign = TextAlign.Center,
+    )
 }
 
 @Composable

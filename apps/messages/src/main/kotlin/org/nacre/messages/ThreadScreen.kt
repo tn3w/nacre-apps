@@ -1035,7 +1035,7 @@ private fun Composer(
                     value = text,
                     onValueChange = { text = it.take(TEXT_LIMIT) },
                     modifier = Modifier.weight(1f).heightIn(max = 160.dp),
-                    placeholder = { Text(if (mms) "MMS message" else "Text message") },
+                    placeholder = { Text(if (mms) "Unencrypted MMS" else "Unencrypted SMS") },
                     shape = RoundedCornerShape(24.dp),
                     supportingText = counter?.let { { Text(it) } },
                     colors =
