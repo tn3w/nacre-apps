@@ -1,5 +1,6 @@
 package org.nacre.chat
 
+import IPtProxy.Controller
 import IPtProxy.IPtProxy
 import android.content.ComponentName
 import android.content.Context
@@ -13,7 +14,9 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.math.BigInteger
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -21,6 +24,8 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.stream.LongStream
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import org.json.JSONArray
 import org.json.JSONObject
 import org.signal.libsignal.protocol.ecc.ECPublicKey
@@ -32,34 +37,17 @@ private val ONION_HOST = Regex("[a-z2-7]{56}\\.onion")
 private const val POW_EPOCH = 600
 private const val MAX_RESPONSE = 2 shl 20
 
-private const val ICE = "ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478," +
-    "stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478," +
-    "stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478"
-private const val FRONT = "url=https://1098762253.rsc.cdn77.org/ " +
-    "fronts=app.datapacket.com,www.datapacket.com"
+private const val MOAT = "bridges.torproject.org"
+private const val MOAT_TARGETS =
+    "targets=https://1723079976.rsc.cdn77.org|cdn.zk.mk+www.cdn77.com"
 
-private val SNOWFLAKE = listOf(
-    "192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72",
-    "192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA"
-).map { bridge ->
-    val fingerprint = bridge.substringAfter(" ")
-    "snowflake $bridge fingerprint=$fingerprint $FRONT $ICE " +
-        "utls-imitate=hellorandomizedalpn"
-}
-
-enum class Bridge(val label: String, val summary: String) {
-    Snowflake("Snowflake", "Looks like a video call, so Tor is harder to detect"),
-    Custom("Private bridge", "An obfs4 or WebTunnel bridge only you know"),
-    Direct("Direct", "Fastest, but your provider can see you use Tor")
-}
-
-fun customBridges(text: String): List<String> {
-    val lines = text.lines()
+fun bridgeLines(lines: List<String>): List<String> {
+    val valid = lines
         .map { it.trim().removePrefix("Bridge ").trim() }
         .filter { it.startsWith("obfs4 ") || it.startsWith("webtunnel ") }
         .filter { line -> line.none { it.isISOControl() } }
-    val transport = lines.firstOrNull()?.substringBefore(" ")
-    return lines.filter { it.substringBefore(" ") == transport }
+    val transport = valid.firstOrNull()?.substringBefore(" ")
+    return valid.filter { it.substringBefore(" ") == transport }
 }
 
 data class Server(val host: String, val root: String) {
@@ -92,6 +80,7 @@ object Tor {
     private var service: TorService? = null
     private var bound = false
     private lateinit var socks: File
+    private var controller: Controller? = null
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -111,39 +100,35 @@ object Tor {
             Regex("PROGRESS=(\\d+)").find(phase)?.groupValues?.get(1)?.toInt()
         }.getOrNull()
 
+    val bootstrapping get() = bound && (progress ?: 0) < 100
+
     @Synchronized
     fun start(context: Context) {
-        if (bound) return
+        val bridges = Store.settings.value.torBridges
+        if (bound || bridges.isEmpty()) return
         val directory = File(context.noBackupFilesDir, "tor").apply { mkdirs() }
         socks = File(directory, "socks:1").apply { delete() }
-        val settings = Store.settings.value.effective
+        val transport = bridges.first().substringBefore(" ")
+        val plugin = "$transport socks5 127.0.0.1:${port(context, transport)}"
         val config = "SocksPort unix:${socks.path} IsolateSOCKSAuth\n" +
             "HTTPTunnelPort 0\nConnectionPadding 1\nSafeLogging 1\nConfluxEnabled 0\n" +
-            bridges(context, settings.bridge, settings.bridgeLine)
+            "UseBridges 1\n" +
+            "ClientTransportPlugin $plugin\n" +
+            bridges.joinToString("") { "Bridge $it\n" }
         TorService.getTorrc(context).writeText(config)
         val intent = Intent(context, TorService::class.java)
         bound = context.applicationContext
             .bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
-    private fun bridges(context: Context, bridge: Bridge, custom: String): String {
-        val lines = when (bridge) {
-            Bridge.Direct -> return ""
-            Bridge.Snowflake -> SNOWFLAKE
-            Bridge.Custom -> customBridges(custom).ifEmpty { SNOWFLAKE }
-        }
-        val transport = lines.first().substringBefore(" ")
+    @Synchronized
+    fun port(context: Context, transport: String): Long {
         val state = File(context.noBackupFilesDir, "pt").apply { mkdirs() }
-        val controller = IPtProxy.newController(state.path, false, false, "ERROR", null)
-        if (transport == IPtProxy.Snowflake) {
-            controller.snowflakeBrokerUrl = "https://1098762253.rsc.cdn77.org/"
-            controller.snowflakeFrontDomains = "app.datapacket.com,www.datapacket.com"
-            controller.snowflakeIceServers = ICE.removePrefix("ice=")
-        }
-        controller.start(transport, "")
-        val port = controller.port(transport)
-        return "UseBridges 1\nClientTransportPlugin $transport socks5 127.0.0.1:$port\n" +
-            lines.joinToString("") { "Bridge $it\n" }
+        val started = controller
+            ?: IPtProxy.newController(state.path, false, false, "ERROR", null)
+        controller = started
+        if (started.port(transport) == 0L) started.start(transport, "")
+        return started.port(transport)
     }
 
     private fun connect(
@@ -157,43 +142,10 @@ object Tor {
             LocalSocketAddress(socks.path, LocalSocketAddress.Namespace.FILESYSTEM)
         )
         socket.soTimeout = 20_000
-        val output = socket.outputStream
-        val input = DataInputStream(socket.inputStream)
-
-        output.write(byteArrayOf(5, 1, 2))
-        if (input.readShort().toInt() != 0x0502) throw IOException("SOCKS refused")
-        val user = isolation.toByteArray()
-        output.write(
-            byteArrayOf(1, user.size.toByte()) + user + byteArrayOf(1, 'x'.code.toByte())
-        )
-        if (input.readShort().toInt() != 0x0100) throw IOException("SOCKS auth refused")
-
-        val name = host.toByteArray()
-        val target =
-            byteArrayOf(5, 1, 0, 3, name.size.toByte()) + name + byteArrayOf(0, 80)
-        output.write(target + request)
-        output.flush()
-        val reply = ByteArray(4).also(input::readFully)
-        if (reply[1].toInt() != 0) throw IOException("Server unreachable (${reply[1]})")
-        val bound = when (reply[3].toInt()) {
-            1 -> 4
-            4 -> 16
-            else -> input.readUnsignedByte()
-        }
-        input.readFully(ByteArray(bound + 2))
+        socks(socket.inputStream, socket.outputStream, isolation, "x", host, 80)
+        socket.outputStream.write(request)
         socket.soTimeout = 45_000
         return socket
-    }
-
-    private fun InputStream.readLimited(): ByteArray {
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(16_384)
-        while (true) {
-            val count = read(buffer)
-            if (count < 0) return output.toByteArray()
-            output.write(buffer, 0, count)
-            if (output.size() > MAX_RESPONSE) throw IOException("Response too large")
-        }
     }
 
     fun request(
@@ -210,23 +162,137 @@ object Tor {
             headers.forEach { (name, value) -> append("$name: $value\r\n") }
             append("\r\n")
         }
-        return connect(host, isolation, head.toByteArray() + body).use(::read)
+        return connect(host, isolation, head.toByteArray() + body).use {
+            parse(it.inputStream.readLimited())
+        }
+    }
+}
+
+fun socks(
+    stream: InputStream,
+    output: OutputStream,
+    user: String,
+    password: String,
+    host: String,
+    port: Int
+) {
+    val input = DataInputStream(stream)
+    output.write(byteArrayOf(5, 1, 2))
+    if (input.readShort().toInt() != 0x0502) throw IOException("SOCKS refused")
+    val name = user.toByteArray()
+    val secret = password.toByteArray()
+    output.write(
+        byteArrayOf(1, name.size.toByte()) + name +
+            byteArrayOf(secret.size.toByte()) + secret
+    )
+    if (input.readShort().toInt() != 0x0100) throw IOException("SOCKS auth refused")
+    val target = host.toByteArray()
+    output.write(
+        byteArrayOf(5, 1, 0, 3, target.size.toByte()) + target +
+            byteArrayOf((port shr 8).toByte(), port.toByte())
+    )
+    output.flush()
+    val reply = ByteArray(4).also(input::readFully)
+    if (reply[1].toInt() != 0) throw IOException("Server unreachable (${reply[1]})")
+    val bound = when (reply[3].toInt()) {
+        1 -> 4
+        4 -> 16
+        else -> input.readUnsignedByte()
+    }
+    input.readFully(ByteArray(bound + 2))
+}
+
+fun InputStream.readLimited(): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(16_384)
+    while (true) {
+        val count = read(buffer)
+        if (count < 0) return output.toByteArray()
+        output.write(buffer, 0, count)
+        if (output.size() > MAX_RESPONSE) throw IOException("Response too large")
+    }
+}
+
+fun parse(response: ByteArray): Reply {
+    val split = String(response, Charsets.ISO_8859_1).indexOf("\r\n\r\n")
+    if (split < 0) throw IOException("Malformed response")
+    val lines = String(response, 0, split, Charsets.ISO_8859_1).split("\r\n")
+    val code = lines[0].split(" ").getOrNull(1)?.toIntOrNull()
+        ?: throw IOException("Malformed status")
+    return Reply(
+        code = code,
+        headers = lines.drop(1).associate {
+            it.substringBefore(":").lowercase() to it.substringAfter(":").trim()
+        },
+        body = response.copyOfRange(split + 4, response.size)
+    )
+}
+
+class Challenge(val transport: Any, val challenge: String, val image: ByteArray)
+
+object Moat {
+    fun fetch(context: Context): Challenge {
+        val request = JSONObject()
+            .put("version", "0.1.0")
+            .put("type", "client-transports")
+            .put("supported", JSONArray(listOf(IPtProxy.Webtunnel)))
+        val data = call(context, "fetch", request) ?: throw IOException("No CAPTCHA")
+        return Challenge(
+            data.get("transport"),
+            data.getString("challenge"),
+            Base64.getDecoder().decode(data.getString("image"))
+        )
     }
 
-    private fun read(socket: LocalSocket): Reply {
-        val response = socket.inputStream.readLimited()
-        val split = String(response, Charsets.ISO_8859_1).indexOf("\r\n\r\n")
-        if (split < 0) throw IOException("Malformed response")
-        val lines = String(response, 0, split, Charsets.ISO_8859_1).split("\r\n")
-        val code = lines[0].split(" ").getOrNull(1)?.toIntOrNull()
-            ?: throw IOException("Malformed status")
-        return Reply(
-            code = code,
-            headers = lines.drop(1).associate {
-                it.substringBefore(":").lowercase() to it.substringAfter(":").trim()
-            },
-            body = response.copyOfRange(split + 4, response.size)
-        )
+    fun check(context: Context, challenge: Challenge, solution: String): List<String>? {
+        val request = JSONObject()
+            .put("id", "2")
+            .put("version", "0.1.0")
+            .put("type", "moat-solution")
+            .put("transport", challenge.transport)
+            .put("challenge", challenge.challenge)
+            .put("solution", solution)
+            .put("qrcode", "false")
+        val data = call(context, "check", request) ?: return null
+        return bridgeLines(data.getJSONArray("bridges").strings())
+    }
+
+    private fun call(
+        context: Context,
+        procedure: String,
+        request: JSONObject
+    ): JSONObject? {
+        val body = JSONObject().put("data", JSONArray().put(request))
+            .toString().toByteArray()
+        val head = "POST /moat/$procedure HTTP/1.0\r\nHost: $MOAT\r\n" +
+            "Content-Type: application/vnd.api+json\r\n" +
+            "Content-Length: ${body.size}\r\n\r\n"
+        val port = Tor.port(context, IPtProxy.MeekLite).toInt()
+        val reply = Socket("127.0.0.1", port).use { proxy ->
+            proxy.soTimeout = 60_000
+            val output = proxy.outputStream
+            socks(proxy.inputStream, output, MOAT_TARGETS, "\u0000", MOAT, 443)
+            tls(proxy).use { secure ->
+                secure.outputStream.write(head.toByteArray() + body)
+                parse(secure.inputStream.readLimited())
+            }
+        }
+        if (reply.code != 200) throw ServerError(reply.code)
+        val json = JSONObject(String(reply.body))
+        val error = json.optJSONArray("errors")?.optJSONObject(0)
+        if (error?.optInt("code") == 419) return null
+        if (error != null) throw IOException(error.optString("detail"))
+        return json.getJSONArray("data").getJSONObject(0)
+    }
+
+    private fun tls(proxy: Socket): SSLSocket {
+        val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+        val socket = factory.createSocket(proxy, MOAT, 443, true) as SSLSocket
+        socket.sslParameters = socket.sslParameters.apply {
+            endpointIdentificationAlgorithm = "HTTPS"
+        }
+        socket.startHandshake()
+        return socket
     }
 }
 
@@ -238,6 +304,9 @@ object Api {
 
     @Volatile
     private var circuit = randomBytes(8).hex()
+
+    @Volatile
+    private var spare = randomBytes(8).hex()
 
     private fun Reply.expect(vararg codes: Int) = also {
         headers["date"]?.let(::syncClock)
@@ -269,7 +338,16 @@ object Api {
         path: String,
         headers: Map<String, String>,
         body: ByteArray = ByteArray(0)
-    ) = Tor.request(method, path, headers = headers, body = body, host = server.host)
+    ): Reply {
+        val isolation = spare.also { spare = randomBytes(8).hex() }
+        return try {
+            Tor.request(method, path, isolation, headers, body, server.host)
+        } finally {
+            Sync.launch { prepare() }
+        }
+    }
+
+    fun prepare() = runCatching { Tor.request("GET", "/v1/inbox", spare) }
 
     fun publishKeys(account: Account, keys: JSONObject) {
         val body = keys.toString().toByteArray()

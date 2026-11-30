@@ -22,6 +22,7 @@ object Inbox {
             val wait = if (Store.online.value) 25 else 0
             val reply = Api.receive(account, acknowledged, wait)
             acknowledged = null
+            if (!Store.online.value) Sync.launch { Api.prepare() }
             Store.online.value = true
             if (reply.code == 401 && !account.primary) return unlinked()
             if (reply.code == 404) return Sync.publishKeys()

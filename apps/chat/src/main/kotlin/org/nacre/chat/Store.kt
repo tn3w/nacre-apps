@@ -214,7 +214,7 @@ data class Settings(
     val readReceipts: Boolean = false,
     val typing: Boolean = false,
     val cover: Cover = Cover.Open,
-    val bridge: Bridge = Bridge.Snowflake,
+    val bridges: List<String> = emptyList(),
     val bridgeLine: String = "",
     val server: Server = Server.DEFAULT,
     val background: Boolean = true,
@@ -239,6 +239,8 @@ data class Settings(
 ) {
     fun timer(chat: String) = timers[chat] ?: defaultTimer
 
+    val torBridges get() = bridgeLines(bridgeLine.lines()).ifEmpty { bridges }
+
     val effective: Settings
         get() = if (!lockdown) {
             this
@@ -252,7 +254,6 @@ data class Settings(
                 lock = true,
                 lockTimeout = 0,
                 cover = Cover.Always,
-                bridge = if (bridge == Bridge.Direct) Bridge.Snowflake else bridge,
                 defaultTimer = maxOf(defaultTimer, LOCKDOWN_TIMER),
                 strangerMedia = false
             )
@@ -264,7 +265,7 @@ data class Settings(
         .put("readReceipts", readReceipts)
         .put("typing", typing)
         .put("cover", cover.name)
-        .put("bridge", bridge.name)
+        .put("bridges", JSONArray(bridges))
         .put("bridgeLine", bridgeLine)
         .put("server", server.link)
         .put("background", background)
@@ -294,7 +295,7 @@ data class Settings(
             readReceipts = json.optBoolean("readReceipts"),
             typing = json.optBoolean("typing"),
             cover = json.enum("cover", Cover.Open),
-            bridge = json.enum("bridge", Bridge.Snowflake),
+            bridges = bridgeLines(json.optJSONArray("bridges")?.strings().orEmpty()),
             bridgeLine = json.optString("bridgeLine"),
             server = Server.of(json.optString("server")),
             background = json.optBoolean("background", true),

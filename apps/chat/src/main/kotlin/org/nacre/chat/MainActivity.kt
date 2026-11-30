@@ -111,8 +111,11 @@ class MainActivity : ComponentActivity() {
             NacreTheme {
                 Preferences {
                     Surface {
+                        val settings by Store.settings.collectAsState()
                         if (locked.value) {
                             LockScreen(::unlock)
+                        } else if (settings.torBridges.isEmpty()) {
+                            BridgeScreen()
                         } else {
                             WithVoiceBar { ChatApp() }
                         }

@@ -443,28 +443,32 @@ private fun ConnectionSettings(settings: Settings, activity: Activity) {
 @Composable
 private fun BridgeSettings(settings: Settings, activity: Activity) {
     var line by rememberSaveable { mutableStateOf(settings.bridgeLine) }
-    val started = remember { settings.bridge to settings.bridgeLine }
-    val bridges = Bridge.entries.filter { !settings.lockdown || it != Bridge.Direct }
-    Options(bridges, settings.effective.bridge, false, {
-        it.label
-    }, { it.summary }) { option ->
-        Store.settings { it.copy(bridge = option) }
-    }
-    if (settings.lockdown) Note("Lockdown Mode never connects to Tor directly.")
-    if (settings.bridge == Bridge.Custom) {
-        OutlinedTextField(
-            line,
-            {
-                line = it
-                Store.settings { settings -> settings.copy(bridgeLine = it) }
-            },
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            label = { Text("obfs4 or webtunnel bridge lines") },
-            isError = line.isNotBlank() && customBridges(line).isEmpty(),
-            minLines = 2
-        )
-    }
-    if (started != settings.bridge to settings.bridgeLine) {
+    var renewing by rememberSaveable { mutableStateOf(false) }
+    val started = remember { settings.bridgeLine }
+    val own = bridgeLines(settings.bridgeLine.lines()).isNotEmpty()
+    ListItem(
+        headlineContent = { Text(if (own) "Your own bridge" else "WebTunnel") },
+        supportingContent = {
+            Text("${settings.bridges.size} private bridges from the Tor Project")
+        },
+        trailingContent = {
+            TextButton({ renewing = true }) { Text("Get new bridges") }
+        }
+    )
+    if (renewing) BridgeDialog { renewing = false }
+    Section("Use my own bridge")
+    OutlinedTextField(
+        line,
+        {
+            line = it
+            Store.settings { settings -> settings.copy(bridgeLine = it) }
+        },
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        label = { Text("obfs4 or webtunnel bridge lines") },
+        isError = line.isNotBlank() && bridgeLines(line.lines()).isEmpty(),
+        minLines = 2
+    )
+    if (started != settings.bridgeLine) {
         Button(
             { restart(activity) },
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -560,14 +564,12 @@ private fun <T> Options(
     selected: T,
     locked: Boolean,
     label: (T) -> String,
-    summary: ((T) -> String)? = null,
     choose: (T) -> Unit
 ) {
     options.forEach { option ->
         ListItem(
             leadingContent = { RadioButton(option == selected, null, enabled = !locked) },
             headlineContent = { Text(label(option)) },
-            supportingContent = summary?.let { { Text(it(option)) } },
             modifier = Modifier.clickable(enabled = !locked) { choose(option) }
         )
     }
@@ -641,7 +643,7 @@ private fun LockdownToggle(settings: Settings, activity: Activity) {
             "• Sends no read receipts or typing indicators\n" +
             "• Hides names and messages in notifications\n" +
             "• Locks immediately, blocks screenshots, uses an incognito keyboard\n" +
-            "• Always sends cover traffic and never connects to Tor directly\n" +
+            "• Always sends cover traffic\n" +
             "• Makes new chats disappear after 1 week or longer\n" +
             "• Blocks linking devices and restoring backups\n\n" +
             "Chat restarts.",

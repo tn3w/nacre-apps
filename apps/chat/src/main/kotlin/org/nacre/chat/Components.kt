@@ -407,6 +407,8 @@ fun restart(activity: Activity) {
     Runtime.getRuntime().exit(0)
 }
 
+private const val BOOTSTRAP_TIMEOUT = 90_000L
+
 @Composable
 fun TorBanner() {
     var progress by remember { mutableStateOf<Int?>(null) }
@@ -417,7 +419,20 @@ fun TorBanner() {
         }
     }
     val percent = progress
+    var stuck by remember { mutableStateOf(false) }
+    var renewing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        var since = System.currentTimeMillis()
+        while (true) {
+            if (!Tor.bootstrapping) since = System.currentTimeMillis()
+            val waited = System.currentTimeMillis() - since > BOOTSTRAP_TIMEOUT
+            stuck = waited && Store.settings.value.bridgeLine.isBlank()
+            delay(5_000)
+        }
+    }
+    if (renewing) BridgeDialog { renewing = false }
     val label = when {
+        stuck -> "Your bridges aren't responding"
         percent == null -> "Starting Tor…"
         percent < 100 -> "Connecting through Tor · $percent%"
         else -> "Reaching the server…"
@@ -431,6 +446,7 @@ fun TorBanner() {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge)
+        if (stuck) TextButton({ renewing = true }) { Text("Get new bridges") }
         TorProgress(percent?.takeIf { it < 100 }?.div(100f))
     }
 }
