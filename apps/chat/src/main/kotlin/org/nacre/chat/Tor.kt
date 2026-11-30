@@ -230,6 +230,8 @@ object Tor {
     }
 }
 
+private val ESCALATION = listOf(18, 22, 23, 24, 25)
+
 object Api {
     @Volatile
     private var clockOffset = 0L
@@ -271,7 +273,7 @@ object Api {
 
     fun publishKeys(account: Account, keys: JSONObject) {
         val body = keys.toString().toByteArray()
-        listOf(18, 22).forEach { bits ->
+        ESCALATION.forEach { bits ->
             val pow = mapOf("Pow" to work(account.mailbox, body, bits))
             val reply = own(account, "PUT", "/v1/keys", body, pow)
             if (reply.code != 402) return reply.expect(204).let { }
@@ -322,8 +324,13 @@ object Api {
     }
 
     fun provide(server: Server, token: String, body: ByteArray) {
-        val pow = mapOf("Pow" to work("provision", body))
-        anonymous(server, "PUT", "/v1/provision/${checked(token)}", pow, body).expect(204)
+        val path = "/v1/provision/${checked(token)}"
+        ESCALATION.forEach { bits ->
+            val pow = mapOf("Pow" to work("provision", body, bits))
+            val reply = anonymous(server, "PUT", path, pow, body)
+            if (reply.code != 402) return reply.expect(204).let { }
+        }
+        throw ServerError(402)
     }
 
     fun collect(server: Server, token: String): ByteArray? {
