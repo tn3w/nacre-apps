@@ -142,6 +142,7 @@ class MainActivity : ComponentActivity() {
         if (settings.lock && away >= settings.lockTimeout * 1000L) locked.value = true
         Sync.foreground = true
         if (Store.settings.value.background) {
+            window.decorView.postDelayed({ exemptFromDoze(this) }, 1_000)
             startForegroundService(Intent(this, SyncService::class.java))
         } else {
             Sync.start(this)

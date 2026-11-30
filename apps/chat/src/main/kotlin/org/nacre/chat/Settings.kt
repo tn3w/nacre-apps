@@ -426,6 +426,7 @@ private fun ConnectionSettings(settings: Settings, activity: Activity) {
         settings.background
     ) { value ->
         Store.settings { it.copy(background = value) }
+        if (value) exemptFromDoze(activity, force = true)
         if (!value) activity.stopService(Intent(activity, SyncService::class.java))
     }
     Section("Cover traffic")

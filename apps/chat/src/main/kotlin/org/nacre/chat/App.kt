@@ -1,5 +1,10 @@
 package org.nacre.chat
 
+import java.io.File
+import android.provider.Settings
+import android.os.PowerManager
+import android.net.Uri
+import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -92,4 +97,15 @@ fun notifyMessage(context: Context, chat: String) {
     context.getSystemService(
         NotificationManager::class.java
     ).notify(chat, 1, notification)
+}
+
+fun exemptFromDoze(activity: Activity, force: Boolean = false) {
+    val power = activity.getSystemService(PowerManager::class.java)
+    if (power.isIgnoringBatteryOptimizations(activity.packageName)) return
+    val asked = File(activity.filesDir, "doze-asked")
+    if (asked.exists() && !force) return
+    asked.writeText("")
+    val uri = Uri.parse("package:${activity.packageName}")
+    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, uri)
+    runCatching { activity.startActivity(intent) }
 }
