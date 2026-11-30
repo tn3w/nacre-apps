@@ -228,14 +228,24 @@ fun TopBar(
 }
 
 @Composable
-fun Toggle(title: String, summary: String?, checked: Boolean, change: (Boolean) -> Unit) {
+fun Toggle(
+    title: String,
+    summary: String?,
+    checked: Boolean,
+    locked: Boolean = false,
+    change: (Boolean) -> Unit
+) {
+    val shown = if (locked) LOCKED else summary
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = summary?.let { { Text(it) } },
-        trailingContent = { Switch(checked, change) },
-        modifier = Modifier.clickable { change(!checked) }
+        supportingContent = shown?.let { { Text(it) } },
+        trailingContent = { Switch(checked, change, enabled = !locked) },
+        modifier = Modifier.clickable(enabled = !locked) { change(!checked) }
+            .alpha(if (locked) 0.5f else 1f)
     )
 }
+
+const val LOCKED = "Turned on by Lockdown Mode"
 
 @Composable
 fun Section(title: String) {
@@ -322,7 +332,7 @@ private class Incognito(val request: PlatformTextInputMethodRequest) :
     PlatformTextInputMethodRequest {
     override fun createInputConnection(outAttributes: EditorInfo): InputConnection {
         val connection = request.createInputConnection(outAttributes)
-        if (Store.settings.value.incognitoKeyboard) {
+        if (Store.settings.value.effective.incognitoKeyboard) {
             outAttributes.imeOptions =
                 outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }
@@ -335,6 +345,7 @@ fun <T> Choice(
     title: String,
     options: List<Pair<T, String>>,
     selected: T,
+    locked: Boolean = false,
     choose: (T) -> Unit
 ) {
     val label = options.find { it.first == selected }?.second ?: "Custom"
@@ -342,8 +353,9 @@ fun <T> Choice(
     Box {
         ListItem(
             headlineContent = { Text(title) },
-            supportingContent = { Text(label) },
-            modifier = Modifier.clickable { open = true }
+            supportingContent = { Text(if (locked) "$label · $LOCKED" else label) },
+            modifier = Modifier.clickable(enabled = !locked) { open = true }
+                .alpha(if (locked) 0.5f else 1f)
         )
         DropdownMenu(open, { open = false }) {
             options.forEach { (value, label) ->

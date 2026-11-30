@@ -13,20 +13,24 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -49,12 +54,15 @@ enum class Page(val title: String, val icon: Int, val summary: String) {
     Account("Account", R.drawable.ic_person, "Name, mailbox ID, delete account"),
     Appearance("Appearance", R.drawable.ic_photo, "Theme, message font size"),
     Chats("Chats", R.drawable.ic_chat, "Enter key, message history"),
-    Notifications("Notifications", R.drawable.ic_mute, "Content, sound, in-chat sounds"),
+    Notifications(
+        "Notifications",
+        R.drawable.ic_message,
+        "Content, sound, in-chat sounds"
+    ),
     Privacy("Privacy", R.drawable.ic_lock, "Receipts, disappearing messages, blocked"),
-    Security("Security", R.drawable.ic_key, "Screen lock, screen security, panic wipe"),
-    Devices("Linked devices", R.drawable.ic_devices, "Link, list and unlink devices"),
+    Security("Security", R.drawable.ic_key, "Lockdown Mode, screen lock, panic wipe"),
     Backup("Backup", R.drawable.ic_archive, "Encrypted backup file, restore"),
-    Storage("Data and storage", R.drawable.ic_archive, "Storage usage, media"),
+    Storage("Data and storage", R.drawable.ic_document, "Storage usage, media"),
     Connection("Connection", R.drawable.ic_settings, "Bridges, server, cover traffic"),
     Blocked("Blocked", R.drawable.ic_lock, "")
 }
@@ -85,7 +93,9 @@ fun SettingsScreen(activity: Activity, back: () -> Unit) {
         BackHandler { page = parent }
         return Column(Modifier.fillMaxSize()) {
             TopBar(current.title, { page = parent })
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()
+            ) {
                 SettingsPage(current, settings, activity) { page = it }
             }
         }
@@ -93,11 +103,14 @@ fun SettingsScreen(activity: Activity, back: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         TopBar("Settings", back)
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             ListItem(
                 leadingContent = { Avatar(settings.name, 64.dp) },
-                headlineContent = { Text(settings.name.ifBlank { "No name" }) },
-                supportingContent = { Text(connection(online)) },
+                headlineContent = { Text(settings.name.ifBlank { "Add your name" }) },
+                supportingContent = {
+                    val lockdown = if (settings.lockdown) " · Lockdown Mode" else ""
+                    Text(connection(online) + lockdown)
+                },
                 modifier = Modifier.clickable { page = Page.Account }
             )
             Page.entries.filter { it != Page.Blocked }.forEach { entry ->
@@ -126,7 +139,6 @@ private fun SettingsPage(
         Page.Notifications -> NotificationSettings(settings, activity)
         Page.Privacy -> PrivacySettings(settings) { navigate(Page.Blocked) }
         Page.Security -> SecuritySettings(settings, activity)
-        Page.Devices -> DevicesSettings(activity)
         Page.Backup -> BackupSettings(activity)
         Page.Storage -> StorageSettings(settings)
         Page.Connection -> ConnectionSettings(settings, activity)
@@ -150,7 +162,7 @@ private fun AccountSettings(settings: Settings, activity: Activity) {
         label = { Text("Your name (optional)") },
         singleLine = true,
         trailingIcon = {
-            if (name != settings.name) {
+            if (name.trim() != settings.name) {
                 TextButton({
                     Store.settings { it.copy(name = name.trim()) }
                     Sync.announceName()
@@ -166,7 +178,11 @@ private fun AccountSettings(settings: Settings, activity: Activity) {
                 fontFamily = FontFamily.Monospace
             )
         },
-        modifier = Modifier.clickable { copy(activity, Store.account.mailbox) }
+        trailingContent = {
+            IconButton({ copy(activity, Store.account.mailbox) }) {
+                Icon(painterResource(R.drawable.ic_copy), "Copy mailbox ID")
+            }
+        }
     )
     Note(
         "Messages use the Signal Protocol (PQXDH with Kyber-1024, Double " +
@@ -239,7 +255,8 @@ private fun ChatSettings(settings: Settings, activity: Activity) {
 
 @Composable
 private fun NotificationSettings(settings: Settings, activity: Activity) {
-    Choice("Show", Reveal.entries.map { it to it.label }, settings.reveal) { reveal ->
+    val reveals = Reveal.entries.map { it to it.label }
+    Choice("Show", reveals, settings.effective.reveal, settings.lockdown) { reveal ->
         Store.settings { it.copy(reveal = reveal) }
     }
     Note("The lock screen shows only “New message” while the device is locked.")
@@ -264,33 +281,45 @@ private fun NotificationSettings(settings: Settings, activity: Activity) {
 
 @Composable
 private fun PrivacySettings(settings: Settings, blocked: () -> Unit) {
+    val forced = settings.effective
+    val locked = settings.lockdown
     ListItem(
         headlineContent = { Text("Blocked") },
-        supportingContent = { Text("${settings.blocked.size} contacts") },
+        supportingContent = {
+            val count = settings.blocked.size
+            Text(if (count == 1) "1 contact" else "$count contacts")
+        },
         modifier = Modifier.clickable(onClick = blocked)
     )
     Section("Messaging")
     Toggle(
         "Read receipts",
         "Others see when you read their messages",
-        settings.readReceipts
+        forced.readReceipts,
+        locked
     ) { value -> Store.settings { it.copy(readReceipts = value) } }
     Toggle("Delivery receipts", null, settings.deliveryReceipts) { value ->
         Store.settings { it.copy(deliveryReceipts = value) }
     }
-    Toggle("Typing indicators", null, settings.typing) { value ->
+    Toggle("Typing indicators", null, forced.typing, locked) { value ->
         Store.settings { it.copy(typing = value) }
     }
     Note("Link previews are never generated, so links make no network requests.")
     Section("Disappearing messages")
-    Choice("Default timer for new chats", timers, settings.defaultTimer) { seconds ->
+    Choice(
+        "Default timer for new chats",
+        timers,
+        forced.defaultTimer,
+        locked
+    ) { seconds ->
         Store.settings { it.copy(defaultTimer = seconds) }
     }
     Section("Keyboard")
     Toggle(
         "Incognito keyboard",
         "Ask the keyboard not to learn from what you type",
-        settings.incognitoKeyboard
+        forced.incognitoKeyboard,
+        locked
     ) { value -> Store.settings { it.copy(incognitoKeyboard = value) } }
 }
 
@@ -298,26 +327,31 @@ private fun PrivacySettings(settings: Settings, blocked: () -> Unit) {
 private fun SecuritySettings(settings: Settings, activity: Activity) {
     var wiping by remember { mutableStateOf(false) }
     val available = secure(activity)
+    val forced = settings.effective
+    val locked = settings.lockdown
 
+    LockdownToggle(settings, activity)
     Toggle(
         "Screen lock",
         if (available) "Unlock with fingerprint or PIN" else "Set a device PIN first",
-        settings.lock
+        forced.lock,
+        locked
     ) { value ->
         if (value && !available) return@Toggle
         authenticate(activity, "Change screen lock") {
             Store.settings { it.copy(lock = value) }
         }
     }
-    if (settings.lock) {
-        Choice("Lock after", lockTimeouts, settings.lockTimeout) { seconds ->
+    if (forced.lock) {
+        Choice("Lock after", lockTimeouts, forced.lockTimeout, locked) { seconds ->
             Store.settings { it.copy(lockTimeout = seconds) }
         }
     }
     Toggle(
         "Screen security",
         "Block screenshots and hide in recents. Applies after restart",
-        settings.secureScreen
+        forced.secureScreen,
+        locked
     ) { value -> Store.settings { it.copy(secureScreen = value) } }
     Note("Verify safety numbers in each contact's chat info.")
     Section("Emergency")
@@ -354,15 +388,20 @@ private fun StorageSettings(settings: Settings) {
     Section("Media")
     Toggle(
         "Show media from non-contacts",
-        "Off keeps group members' files but shows them only as attachments",
-        settings.strangerMedia
+        "Off shows their photos and videos only as files",
+        settings.effective.strangerMedia,
+        settings.lockdown
     ) { value -> Store.settings { it.copy(strangerMedia = value) } }
     Note("Media arrives with the message, so opening it makes no network request.")
 }
 
 @Composable
 private fun BlockedSettings(settings: Settings) {
-    if (settings.blocked.isEmpty()) Note("Blocked contacts can't reach you.")
+    if (settings.blocked.isEmpty()) {
+        Note(
+            "No one is blocked. Blocked contacts can't reach you."
+        )
+    }
     settings.blocked.forEach { mailbox ->
         ListItem(
             leadingContent = { Avatar(Store.name(mailbox)) },
@@ -376,8 +415,11 @@ private fun BlockedSettings(settings: Settings) {
 
 @Composable
 private fun ConnectionSettings(settings: Settings, activity: Activity) {
+    Section("Tor bridge")
     BridgeSettings(settings, activity)
+    Section("Server")
     ServerSettings(settings.server) { restart(activity) }
+    Section("Background")
     Toggle(
         "Stay connected",
         "Get messages while the app is closed",
@@ -386,22 +428,15 @@ private fun ConnectionSettings(settings: Settings, activity: Activity) {
         Store.settings { it.copy(background = value) }
         if (!value) activity.stopService(Intent(activity, SyncService::class.java))
     }
+    Section("Cover traffic")
     Note(
-        "Cover traffic: padded dummy uploads that make your sending harder to " +
-            "time for network observers. The server can still tell them apart."
+        "Padded dummy uploads make your sending harder to time for network " +
+            "observers. The server can still tell them apart."
     )
-    Cover.entries.forEach { option ->
-        Row(
-            Modifier.fillMaxWidth()
-                .clickable { Store.settings { it.copy(cover = option) } }
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(settings.cover == option, {
-                Store.settings { it.copy(cover = option) }
-            })
-            Text(option.label)
-        }
+    Options(Cover.entries, settings.effective.cover, settings.lockdown, {
+        it.label
+    }) { option ->
+        Store.settings { it.copy(cover = option) }
     }
 }
 
@@ -409,18 +444,13 @@ private fun ConnectionSettings(settings: Settings, activity: Activity) {
 private fun BridgeSettings(settings: Settings, activity: Activity) {
     var line by rememberSaveable { mutableStateOf(settings.bridgeLine) }
     val started = remember { settings.bridge to settings.bridgeLine }
-    Bridge.entries.forEach { option ->
-        ListItem(
-            leadingContent = {
-                RadioButton(settings.bridge == option, {
-                    Store.settings { it.copy(bridge = option) }
-                })
-            },
-            headlineContent = { Text(option.label) },
-            supportingContent = { Text(option.summary) },
-            modifier = Modifier.clickable { Store.settings { it.copy(bridge = option) } }
-        )
+    val bridges = Bridge.entries.filter { !settings.lockdown || it != Bridge.Direct }
+    Options(bridges, settings.effective.bridge, false, {
+        it.label
+    }, { it.summary }) { option ->
+        Store.settings { it.copy(bridge = option) }
     }
+    if (settings.lockdown) Note("Lockdown Mode never connects to Tor directly.")
     if (settings.bridge == Bridge.Custom) {
         OutlinedTextField(
             line,
@@ -444,6 +474,7 @@ private fun BridgeSettings(settings: Settings, activity: Activity) {
 
 @Composable
 fun ServerSettings(server: Server, restart: () -> Unit) {
+    val activity = LocalContext.current as Activity
     var scanning by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var candidate by remember { mutableStateOf<Server?>(null) }
@@ -512,11 +543,112 @@ fun ServerSettings(server: Server, restart: () -> Unit) {
             confirmButton = {
                 TextButton({
                     candidate = null
-                    Sync.switchServer(next)
-                    restart()
+                    authenticate(activity, "Switch server") {
+                        Sync.switchServer(next)
+                        restart()
+                    }
                 }) { Text("Switch") }
             },
             dismissButton = { TextButton({ candidate = null }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun <T> Options(
+    options: List<T>,
+    selected: T,
+    locked: Boolean,
+    label: (T) -> String,
+    summary: ((T) -> String)? = null,
+    choose: (T) -> Unit
+) {
+    options.forEach { option ->
+        ListItem(
+            leadingContent = { RadioButton(option == selected, null, enabled = !locked) },
+            headlineContent = { Text(label(option)) },
+            supportingContent = summary?.let { { Text(it(option)) } },
+            modifier = Modifier.clickable(enabled = !locked) { choose(option) }
+        )
+    }
+    if (locked) Note(LOCKED)
+}
+
+@Composable
+private fun LockdownToggle(settings: Settings, activity: Activity) {
+    var confirming by remember { mutableStateOf(false) }
+
+    fun ask() {
+        if (!settings.lockdown) return run { confirming = true }
+        prompt(activity, "Turn off Lockdown Mode") { confirming = true }
+    }
+    var refused by remember { mutableStateOf(false) }
+
+    Surface(
+        Modifier.fillMaxWidth().padding(16.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        ListItem(
+            leadingContent = { Icon(painterResource(R.drawable.ic_lock), null) },
+            headlineContent = { Text("Lockdown Mode") },
+            supportingContent = {
+                Text(
+                    if (settings.lockdown) {
+                        "On. Turn off to use media, links and linking again"
+                    } else {
+                        "Extreme protection for targeted attacks"
+                    }
+                )
+            },
+            trailingContent = { Switch(settings.lockdown, { ask() }) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.clickable { ask() }
+        )
+    }
+
+    if (refused) {
+        AlertDialog(
+            onDismissRequest = { refused = false },
+            title = { Text("Set a device PIN first") },
+            text = { Text("Lockdown Mode locks Chat with your device PIN or password.") },
+            confirmButton = { TextButton({ refused = false }) { Text("OK") } }
+        )
+    }
+    if (!confirming) return
+    if (settings.lockdown) {
+        return Confirm(
+            "Turn off Lockdown Mode?",
+            "Media, links, device linking and your own privacy choices come back. " +
+                "Chat restarts.",
+            "Turn off",
+            { confirming = false }
+        ) {
+            Store.settings { it.copy(lockdown = false) }
+            restart(activity)
+        }
+    }
+    if (!secure(activity)) {
+        confirming = false
+        refused = true
+        return
+    }
+    Confirm(
+        "Turn on Lockdown Mode?",
+        "For people who may be personally targeted. Chat then:\n\n" +
+            "• Shows photos, videos and voice messages only as files\n" +
+            "• Doesn't open locations or links\n" +
+            "• Sends no read receipts or typing indicators\n" +
+            "• Hides names and messages in notifications\n" +
+            "• Locks immediately, blocks screenshots, uses an incognito keyboard\n" +
+            "• Always sends cover traffic and never connects to Tor directly\n" +
+            "• Makes new chats disappear after 1 week or longer\n" +
+            "• Blocks linking devices and restoring backups\n\n" +
+            "Chat restarts.",
+        "Turn on",
+        { confirming = false }
+    ) {
+        Store.settings { it.copy(lockdown = true) }
+        restart(activity)
     }
 }

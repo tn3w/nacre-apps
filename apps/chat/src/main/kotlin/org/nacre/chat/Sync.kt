@@ -58,6 +58,12 @@ object Sync {
     @Synchronized
     fun start(context: Context) {
         if (jobs.any { it.isActive }) return
+        val restored = File(context.filesDir, "restored")
+        if (restored.delete()) {
+            Store.groups.value.forEach {
+                Store.saveGroup(it.rotated())
+            }
+        }
         Tor.start(context)
         jobs = listOf(
             loop({ RETRY }, reports = true) {
@@ -215,9 +221,13 @@ object Sync {
         val me = Store.account.mailbox
         val members = stored.members.map { it.mailbox }.filter { it != me }
         if (members.isEmpty()) return
-        members.forEach(::ensureSessions)
-        val group = distributeSenderKey(stored, members)
-        members.groupBy(::serverOf).forEach { (server, recipients) ->
+        val (ready, unready) = members.partition {
+            runCatching { ensureSessions(it) }.isSuccess
+        }
+        unready.forEach { write(JSONObject().put("to", it), payload) }
+        if (ready.isEmpty()) return
+        val group = distributeSenderKey(stored, ready)
+        ready.groupBy(::serverOf).forEach { (server, recipients) ->
             val addresses = recipients.flatMap { member ->
                 Store.account.devices(member).map { address(member, it) }
             }
@@ -227,9 +237,9 @@ object Sync {
                 addresses,
                 pad(payload)
             )
-            Api.deliverMany(server, sealed, recipients.size).forEach {
-                deliver(it, payload)
-            }
+            Api.deliverMany(server, sealed, recipients.size)
+                .filter { it in recipients }
+                .forEach { deliver(it, payload) }
         }
     }
 
@@ -255,7 +265,7 @@ object Sync {
     }
 
     private fun cover() {
-        val cover = Store.settings.value.cover
+        val cover = Store.settings.value.effective.cover
         val covering = cover == Cover.Always || (cover == Cover.Open && foreground)
         if (covering) Api.discard(randomBytes(MIN_BUCKET + sealOverhead))
     }
@@ -283,7 +293,7 @@ object Sync {
             untrusted.untrustedIdentity?.let { keyChanged(mailbox, it) }
             return fail(file, chat, messageId)
         } catch (error: IOException) {
-            if (error !is ServerError) throw error
+            if (error !is ServerError && !Store.online.value) throw error
             return retry(file, chat, messageId)
         } catch (error: Exception) {
             return retry(file, chat, messageId)
@@ -400,7 +410,7 @@ object Sync {
             .put("text", text)
             .putOpt("reply", reply)
             .put("forwarded", forwarded)
-            .put("timer", Store.settings.value.timer(chat))
+            .put("timer", Store.settings.value.effective.timer(chat))
             .putOpt("attachment", wire)
         val message =
             message(chat, "", json, Status.Queued, attachment?.first) ?: return@launch
@@ -440,7 +450,7 @@ object Sync {
 
     fun typing(chat: String) {
         val now = System.currentTimeMillis()
-        if (!Store.settings.value.typing || now - lastTyping < 6_000) return
+        if (!Store.settings.value.effective.typing || now - lastTyping < 6_000) return
         lastTyping = now
         launch { queue(chat, JSONObject().put("kind", "typing")) }
     }
@@ -456,7 +466,7 @@ object Sync {
         }
         Store.save()
         context.getSystemService(NotificationManager::class.java).cancel(chat, 1)
-        if (!Store.settings.value.readReceipts) return
+        if (!Store.settings.value.effective.readReceipts) return
         launch {
             unread.groupBy { it.from }.forEach { (author, messages) ->
                 receipt(author, chat, messages.map { it.id }, "read")

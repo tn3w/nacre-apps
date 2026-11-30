@@ -10,6 +10,8 @@ import org.signal.libsignal.metadata.ProtocolException
 
 private const val HISTORY_BATCH = 400_000
 
+private val UNAPPROVED = setOf("text", "receipt", "typing", "reaction")
+
 object Inbox {
     private var acknowledged: String? = null
     private val retried = mutableMapOf<String, Long>()
@@ -41,28 +43,34 @@ object Inbox {
 
     private fun handle(sealed: ByteArray) {
         val account = Store.account
-        val result = try {
-            account.open(sealed, roots())
+        val opened = try {
+            account.open(sealed, ::rootsFor)
         } catch (duplicate: ProtocolDuplicateMessageException) {
             return
         } catch (failure: ProtocolException) {
             return undecryptable(mailboxOf(failure.sender))
         }
-        val sender = mailboxOf(result.senderUuid)
-        val (json, bytes) = Sync.decode(Sync.unpad(result.paddedMessage))
+        val sender = mailboxOf(opened.result.senderUuid)
+        val (json, bytes) = Sync.decode(Sync.unpad(opened.result.paddedMessage))
         if (sender == account.mailbox) return synced(json, bytes)
         if (sender in Store.settings.value.blocked) return
-        if (!Store.known(sender)) return stranger(sender, json)
-        account.seenIdentity(sender)?.let { Sync.keyChanged(sender, it) }
-        val groupId = result.groupId.orElse(null)?.hex()
-        dispatch(sender, result.deviceId, json, bytes, groupId)
+        if (!Store.known(sender)) return stranger(sender, json, opened.root)
+        val seen = account.seenIdentity(sender)
+        seen?.let { Sync.keyChanged(sender, it) }
+        val approved = seen == null || seen == account.identity(sender)
+        if (!approved && json.optString("kind") !in UNAPPROVED) return
+        val groupId = opened.result.groupId.orElse(null)?.hex()
+        dispatch(sender, opened.result.deviceId, json, bytes, groupId)
     }
 
-    private fun roots(): List<String> {
+    private fun rootsFor(uuid: String): List<String> {
         val own = Store.settings.value.server.root
+        val mailbox = mailboxOf(uuid)
+        if (mailbox == Store.account.mailbox) return listOf(own)
+        Store.peer(mailbox)?.let { return listOf(it.server.root) }
         val known = Store.contacts.value.map { it.server.root } +
             Store.groups.value.flatMap { group -> group.members.map { it.server.root } }
-        return (known.distinct() - own) + own
+        return (listOf(own) + known).distinct()
     }
 
     private fun synced(json: JSONObject, bytes: ByteArray) {
@@ -120,9 +128,6 @@ object Inbox {
         }
     }
 
-    private fun isUuid(text: String) =
-        text.length == 36 && runCatching { UUID.fromString(text) }.isSuccess
-
     private fun history(messages: JSONArray) {
         val chats = Store.chats()
         val restored = (0 until messages.length())
@@ -156,11 +161,12 @@ object Inbox {
         }
     }
 
-    private fun stranger(sender: String, json: JSONObject) {
+    private fun stranger(sender: String, json: JSONObject, root: String) {
         val account = Store.account
         val identity = account.seenIdentity(sender)
-        val invited =
-            json.optString("kind") == "hello" && Store.redeem(json.optString("token"))
+        val vouched = Server.of(json.optString("server")).root == root
+        val invited = json.optString("kind") == "hello" && vouched &&
+            Store.redeem(json.optString("token"))
         if (!invited || identity == null) return account.forget(sender)
         account.pin(sender, identity)
         val name = clean(json.optString("name"))
@@ -300,11 +306,21 @@ object Inbox {
         Store.changeMessage(chat, target) { it.reacted(sender, emoji) }
     }
 
-    private fun localMime(name: String, voice: Boolean): String {
+    private fun ByteArray.startsWith(magic: String, offset: Int = 0) =
+        size >= offset + magic.length &&
+            String(copyOfRange(offset, offset + magic.length), Charsets.ISO_8859_1) ==
+            magic
+
+    private fun localMime(name: String, voice: Boolean, bytes: ByteArray): String {
         if (voice) return "audio/ogg"
+        if (bytes.startsWith("RIFF") && bytes.startsWith("WEBP", 8)) return "image/webp"
+        if (bytes.startsWith("ftyp", 4)) return "video/mp4"
         val extension = name.substringAfterLast(".", "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
-        val unsafe = mime == null || "html" in mime || "svg" in mime || "xml" in mime ||
+        val media =
+            mime == null || mime.startsWith("image/") || mime.startsWith("video/") ||
+                mime.startsWith("audio/")
+        val unsafe = media || "html" in mime || "svg" in mime || "xml" in mime ||
             mime == "application/vnd.android.package-archive"
         return if (unsafe) "application/octet-stream" else mime
     }
@@ -320,11 +336,11 @@ object Inbox {
             bytes.isNotEmpty()
         }?.let {
             val name = clean(it.optString("name")).ifEmpty { "file" }
-            val voice = it.optBoolean("voice")
+            val voice = it.optBoolean("voice") && bytes.startsWith("OggS")
             Attachment(
                 UUID.randomUUID().toString(),
                 name,
-                localMime(name, voice),
+                localMime(name, voice, bytes),
                 bytes.size,
                 voice
             )

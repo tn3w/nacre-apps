@@ -117,7 +117,7 @@ data class Attachment(
 
     companion object {
         fun fromJson(json: JSONObject) = Attachment(
-            id = json.getString("id"),
+            id = json.getString("id").also { require(isUuid(it)) },
             name = json.getString("name"),
             mime = json.getString("mime"),
             size = json.getInt("size"),
@@ -206,6 +206,8 @@ enum class Theme(val label: String, val mode: Int) {
     Dark("Dark", UiModeManager.MODE_NIGHT_YES)
 }
 
+const val LOCKDOWN_TIMER = 604_800
+
 data class Settings(
     val name: String = "",
     val deliveryReceipts: Boolean = true,
@@ -228,6 +230,7 @@ data class Settings(
     val keepDays: Int = 0,
     val chatSounds: Boolean = true,
     val strangerMedia: Boolean = false,
+    val lockdown: Boolean = false,
     val blocked: Set<String> = emptySet(),
     val favorites: Set<String> = emptySet(),
     val muted: Set<String> = emptySet(),
@@ -235,6 +238,25 @@ data class Settings(
     val timers: Map<String, Int> = emptyMap()
 ) {
     fun timer(chat: String) = timers[chat] ?: defaultTimer
+
+    val effective: Settings
+        get() = if (!lockdown) {
+            this
+        } else {
+            copy(
+                readReceipts = false,
+                typing = false,
+                reveal = Reveal.Nothing,
+                secureScreen = true,
+                incognitoKeyboard = true,
+                lock = true,
+                lockTimeout = 0,
+                cover = Cover.Always,
+                bridge = if (bridge == Bridge.Direct) Bridge.Snowflake else bridge,
+                defaultTimer = maxOf(defaultTimer, LOCKDOWN_TIMER),
+                strangerMedia = false
+            )
+        }
 
     fun toJson(): JSONObject = JSONObject()
         .put("name", name)
@@ -258,6 +280,7 @@ data class Settings(
         .put("keepDays", keepDays)
         .put("chatSounds", chatSounds)
         .put("strangerMedia", strangerMedia)
+        .put("lockdown", lockdown)
         .put("blocked", JSONArray(blocked))
         .put("favorites", JSONArray(favorites))
         .put("muted", JSONArray(muted))
@@ -293,6 +316,7 @@ data class Settings(
             keepDays = json.optInt("keepDays"),
             chatSounds = json.optBoolean("chatSounds", true),
             strangerMedia = json.optBoolean("strangerMedia"),
+            lockdown = json.optBoolean("lockdown"),
             blocked = json.stringSet("blocked"),
             favorites = json.stringSet("favorites"),
             muted = json.stringSet("muted"),
@@ -452,7 +476,7 @@ object Store {
 
     fun deleteAttachment(message: Message) {
         val attachment = message.attachment ?: return
-        File(directory, "attachments/${attachment.id}").delete()
+        runCatching { attachmentFile(attachment.id).delete() }
         cache.listFiles()
             ?.filter { it.name.startsWith(attachment.id.take(8)) }
             ?.forEach(File::delete)
@@ -530,10 +554,17 @@ object Store {
         return true
     }
 
-    fun saveAttachment(id: String, bytes: ByteArray) =
-        Vault.write(File(directory, "attachments/$id"), bytes)
+    private fun attachmentFile(id: String): File {
+        require(isUuid(id))
+        return File(directory, "attachments/$id")
+    }
 
-    fun attachment(id: String) = Vault.read(File(directory, "attachments/$id"))
+    fun saveAttachment(id: String, bytes: ByteArray) =
+        Vault.write(attachmentFile(id), bytes)
+
+    fun attachment(id: String) = runCatching {
+        Vault.read(attachmentFile(id))
+    }.getOrNull()
 
     fun cleanCache() {
         cache.listFiles()?.forEach(File::delete)
@@ -554,3 +585,6 @@ object Store {
         context.getSystemService(ActivityManager::class.java).clearApplicationUserData()
     }
 }
+
+fun isUuid(text: String) =
+    text.length == 36 && runCatching { java.util.UUID.fromString(text) }.isSuccess

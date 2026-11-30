@@ -42,7 +42,7 @@ fun InfoScreen(chat: String, back: () -> Unit) {
     BackHandler(onBack = back)
     val contacts by Store.contacts.collectAsState()
     val groups by Store.groups.collectAsState()
-    val settings by Store.settings.collectAsState()
+    val settings = Store.settings.collectAsState().value.effective
     val contact = contacts.find { it.mailbox == chat }
     val group = groups.find { it.key == chat }
     var name by rememberSaveable {
@@ -50,6 +50,7 @@ fun InfoScreen(chat: String, back: () -> Unit) {
     }
     var adding by remember { mutableStateOf(false) }
     var timerMenu by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
     val admin = group != null && Store.account.mailbox in group.admins
     val editable = group == null || admin || !group.adminsOnly
 
@@ -62,7 +63,12 @@ fun InfoScreen(chat: String, back: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Avatar(Store.title(chat), 96.dp)
-                Text(Store.title(chat), style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    Store.title(chat),
+                    Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center
+                )
                 contact?.let {
                     Text(security(it), style = MaterialTheme.typography.bodyMedium)
                 }
@@ -116,16 +122,25 @@ fun InfoScreen(chat: String, back: () -> Unit) {
 
             contact?.let { SecurityPanel(it) }
             group?.let { GroupPanel(it, admin, { adding = true }, back) }
-            TextButton({ Store.clear(chat) }, Modifier.padding(8.dp)) {
+            TextButton({ clearing = true }, Modifier.padding(8.dp)) {
                 Text("Clear messages", color = MaterialTheme.colorScheme.error)
             }
         }
     }
 
+    if (clearing) {
+        Confirm(
+            "Clear messages?",
+            "Deletes every message and file in this chat from this device.",
+            "Clear",
+            { clearing = false }
+        ) { Store.clear(chat) }
+    }
     if (adding && group != null) {
-        val candidates = contacts.filter { candidate ->
-            group.members.none { it.mailbox == candidate.mailbox }
-        }
+        val candidates =
+            contacts.filter { candidate ->
+                group.members.none { it.mailbox == candidate.mailbox }
+            }
         AlertDialog(
             onDismissRequest = { adding = false },
             title = { Text("Add member") },
@@ -134,17 +149,23 @@ fun InfoScreen(chat: String, back: () -> Unit) {
                     if (candidates.isEmpty()) Text("All your contacts are in this group")
                     candidates.forEach { candidate ->
                         ListItem(
-                            leadingContent = { Avatar(candidate.name, 40.dp) },
-                            headlineContent = { Text(Store.name(candidate.mailbox)) },
-                            modifier = Modifier.clickable {
-                                Sync.shareGroup(
-                                    group.copy(
-                                        members =
-                                            group.members + candidate
-                                    )
+                            leadingContent = {
+                                Avatar(
+                                    Store.name(candidate.mailbox),
+                                    40.dp
                                 )
-                                adding = false
-                            }
+                            },
+                            headlineContent = { Text(Store.name(candidate.mailbox)) },
+                            modifier =
+                                Modifier.clickable {
+                                    Sync.shareGroup(
+                                        group.copy(
+                                            members =
+                                                group.members + candidate
+                                        )
+                                    )
+                                    adding = false
+                                }
                         )
                     }
                 }
@@ -200,9 +221,10 @@ private fun GroupPanel(group: Group, admin: Boolean, add: () -> Unit, back: () -
     }
     group.members.forEach { member ->
         var menu by remember { mutableStateOf(false) }
+        val title = if (member.mailbox == me) "You" else Store.name(member.mailbox)
         ListItem(
-            leadingContent = { Avatar(member.name, 40.dp) },
-            headlineContent = { Text(if (member.mailbox == me) "You" else member.name) },
+            leadingContent = { Avatar(title, 40.dp) },
+            headlineContent = { Text(title) },
             supportingContent = { if (member.mailbox in group.admins) Text("Admin") },
             trailingContent = {
                 if (admin && member.mailbox != me) {

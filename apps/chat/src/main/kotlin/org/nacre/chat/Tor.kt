@@ -116,7 +116,7 @@ object Tor {
         if (bound) return
         val directory = File(context.noBackupFilesDir, "tor").apply { mkdirs() }
         socks = File(directory, "socks:1").apply { delete() }
-        val settings = Store.settings.value
+        val settings = Store.settings.value.effective
         val config = "SocksPort unix:${socks.path} IsolateSOCKSAuth\n" +
             "HTTPTunnelPort 0\nConnectionPadding 1\nSafeLogging 1\nConfluxEnabled 0\n" +
             bridges(context, settings.bridge, settings.bridgeLine)

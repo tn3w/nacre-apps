@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,16 @@ object Backup {
     private const val CODE_LENGTH = 30
     private const val MIN_PASSPHRASE = 12
     private val INCLUDED = listOf("store", "signal", "attachments", "outbox")
+    private val RATCHET = listOf(
+        "sessions",
+        "senderkeys",
+        "prekeys",
+        "signed",
+        "kyber",
+        "kyber-last",
+        "kyber-used",
+        "certificate"
+    )
 
     fun recoveryCode(): String {
         val random = SecureRandom()
@@ -144,6 +155,7 @@ object Backup {
     }
 
     fun restore(context: Context, input: InputStream, secret: String) {
+        check(!Store.settings.value.lockdown) { "Blocked by Lockdown Mode" }
         val entries = entries(decrypt(input.use { it.readBytes() }, secret))
         Sync.stop()
         val root = context.filesDir
@@ -155,6 +167,8 @@ object Backup {
             file.parentFile?.mkdirs()
             file.writeText("")
         }
+        RATCHET.forEach { File(root, "signal/$it").deleteRecursively() }
+        File(root, "restored").writeText("")
     }
 }
 
@@ -173,7 +187,10 @@ fun BackupSettings(activity: Activity) {
                     runCatching {
                         val output = activity.contentResolver.openOutputStream(uri, "wt")
                         Backup.export(activity, requireNotNull(output), chosen)
-                    }.fold({ "Backup saved" }, { "Backup failed: ${it.message}" })
+                    }.fold(
+                        { "Backup saved" },
+                        { "Couldn't save the backup. Try another location." }
+                    )
             }
         }
     var creating by remember { mutableStateOf(false) }
@@ -184,7 +201,10 @@ fun BackupSettings(activity: Activity) {
             "passphrase. It never touches the server. Without the code nobody can " +
             "open it, and it can't be recovered if you lose the code."
     )
-    Button({ creating = true }, Modifier.padding(horizontal = 16.dp)) {
+    Button(
+        { authenticate(activity, "Create backup") { creating = true } },
+        Modifier.padding(horizontal = 16.dp)
+    ) {
         Text("Create backup")
     }
     status?.let { Note(it) }
@@ -243,6 +263,9 @@ private fun CreateBackupDialog(dismiss: () -> Unit, confirm: (String) -> Unit) {
 
 @Composable
 fun RestoreButton() {
+    if (Store.settings.collectAsState().value.lockdown) {
+        return Note("Lockdown Mode blocks restoring backups.")
+    }
     var file by remember { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(OpenDocument()) { file = it }
 
@@ -270,7 +293,12 @@ private fun RestoreDialog(file: Uri, dismiss: () -> Unit) {
                 activity.runOnUiThread { restart(activity) }
             }.onFailure {
                 busy = false
-                error = it.message ?: "Restore failed"
+                error =
+                    if (it is WrongSecretException || it is IllegalArgumentException) {
+                        it.message
+                    } else {
+                        "Couldn't read this backup file"
+                    }
             }
         }
     }
@@ -298,7 +326,11 @@ private fun RestoreDialog(file: Uri, dismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(::restore, enabled = !busy && Backup.acceptable(secret)) {
+            TextButton(
+                { authenticate(activity, "Restore backup", ::restore) },
+                enabled =
+                    !busy && Backup.acceptable(secret)
+            ) {
                 Text("Restore", color = MaterialTheme.colorScheme.error)
             }
         },

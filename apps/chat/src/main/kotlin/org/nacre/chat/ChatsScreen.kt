@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -70,13 +71,18 @@ fun ChatsScreen(picking: Boolean, open: (String) -> Unit, navigate: (Screen) -> 
     var chatMenu by remember { mutableStateOf<String?>(null) }
 
     val last = messages.groupBy { it.chat }.mapValues { it.value.maxBy(Message::at) }
-    val unread = messages.filter { it.status == Status.Received }
-        .groupingBy { it.chat }
-        .eachCount()
-    val keys = contacts.map { it.mailbox }.filter { it !in settings.blocked } +
-        groups.map { it.key }
-    val visible = keys.filter { (it in settings.archived) == archived }
-        .sortedByDescending { last[it]?.at ?: 0 }
+    val unread =
+        messages
+            .filter { it.status == Status.Received }
+            .groupingBy { it.chat }
+            .eachCount()
+    val keys =
+        contacts.map { it.mailbox }.filter { it !in settings.blocked } +
+            groups.map { it.key }
+    val visible =
+        keys
+            .filter { (it in settings.archived) == archived }
+            .sortedByDescending { last[it]?.at ?: 0 }
     val pinned = visible.filter { it in settings.favorites }
     val others = visible - pinned.toSet()
 
@@ -114,18 +120,20 @@ fun ChatsScreen(picking: Boolean, open: (String) -> Unit, navigate: (Screen) -> 
                         placeholder = { Text("Search") },
                         singleLine = true,
                         shape = CircleShape,
-                        colors = TextFieldDefaults.colors(
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent
-                        )
+                        colors =
+                            TextFieldDefaults.colors(
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            )
                     )
                 }
             } else {
-                val title = when {
-                    picking -> "Send to…"
-                    archived -> "Archived"
-                    else -> "Chat"
-                }
+                val title =
+                    when {
+                        picking -> "Send to…"
+                        archived -> "Archived"
+                        else -> "Chat"
+                    }
                 TopBar(title, if (archived) ({ archived = false }) else null) {
                     IconButton({ query = "" }) {
                         Icon(painterResource(R.drawable.ic_search), "Search")
@@ -138,6 +146,10 @@ fun ChatsScreen(picking: Boolean, open: (String) -> Unit, navigate: (Screen) -> 
                             DropdownMenuItem({ Text("New group") }, {
                                 menu = false
                                 navigate(Screen.NewChat)
+                            })
+                            DropdownMenuItem({ Text("Linked devices") }, {
+                                menu = false
+                                navigate(Screen.Devices)
                             })
                             DropdownMenuItem({ Text("Archived chats") }, {
                                 menu = false
@@ -159,9 +171,10 @@ fun ChatsScreen(picking: Boolean, open: (String) -> Unit, navigate: (Screen) -> 
 
             LazyColumn(Modifier.fillMaxSize()) {
                 if (!search.isNullOrBlank()) {
-                    val found = messages
-                        .filter { it.text.contains(search, ignoreCase = true) }
-                        .sortedByDescending { it.at }
+                    val found =
+                        messages
+                            .filter { it.text.contains(search, ignoreCase = true) }
+                            .sortedByDescending { it.at }
                     items(found, key = { it.id }) { message ->
                         ChatRow(
                             Store.title(message.chat),
@@ -177,6 +190,7 @@ fun ChatsScreen(picking: Boolean, open: (String) -> Unit, navigate: (Screen) -> 
                 if (keys.isEmpty()) {
                     item { EmptyChats { navigate(Screen.Connect) } }
                 }
+
                 fun entries(chats: List<String>, prefix: String) =
                     items(chats, key = { prefix + it }) { chat ->
                         ChatEntry(
@@ -273,7 +287,8 @@ fun ChatRow(
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier.fillMaxWidth()
+        modifier
+            .fillMaxWidth()
             .combinedClickable(onLongClick = onLongClick, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -387,19 +402,20 @@ fun NewChatScreen(back: () -> Unit, navigate: (Screen) -> Unit, open: (String) -
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     val sorted = contacts.sortedBy { it.name.lowercase() }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         TopBar(if (grouping) "New group" else "New chat", back) {
             if (grouping) {
                 TextButton(
                     {
                         val me = Sync.self()
-                        val group = Group(
-                            id = randomBytes(16).hex(),
-                            name = name.trim(),
-                            admins = listOf(me.mailbox),
-                            members =
-                                listOf(me) + contacts.filter { it.mailbox in chosen }
-                        )
+                        val group =
+                            Group(
+                                id = randomBytes(16).hex(),
+                                name = name.trim(),
+                                admins = listOf(me.mailbox),
+                                members =
+                                    listOf(me) + contacts.filter { it.mailbox in chosen }
+                            )
                         Sync.shareGroup(group)
                         open(group.key)
                     },
@@ -446,14 +462,15 @@ fun NewChatScreen(back: () -> Unit, navigate: (Screen) -> Unit, open: (String) -
             items(sorted, key = { it.mailbox }) { contact ->
                 val checkbox = @Composable { Checkbox(contact.mailbox in chosen, null) }
                 ListItem(
-                    leadingContent = { Avatar(contact.name) },
+                    leadingContent = { Avatar(Store.name(contact.mailbox)) },
                     headlineContent = { Text(Store.name(contact.mailbox)) },
                     supportingContent = { Text(security(contact)) },
                     trailingContent = checkbox.takeIf { grouping },
-                    modifier = Modifier.clickable {
-                        if (!grouping) return@clickable open(contact.mailbox)
-                        chosen = chosen.toggled(contact.mailbox)
-                    }
+                    modifier =
+                        Modifier.clickable {
+                            if (!grouping) return@clickable open(contact.mailbox)
+                            chosen = chosen.toggled(contact.mailbox)
+                        }
                 )
             }
         }
@@ -463,7 +480,8 @@ fun NewChatScreen(back: () -> Unit, navigate: (Screen) -> Unit, open: (String) -
 @Composable
 private fun Circle(icon: Int) {
     Box(
-        Modifier.size(48.dp)
+        Modifier
+            .size(48.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.primary),
         contentAlignment = Alignment.Center

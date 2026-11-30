@@ -94,6 +94,7 @@ object Links {
     }.getOrNull()
 
     fun link(request: LinkRequest) {
+        check(!Store.settings.value.lockdown) { "Blocked by Lockdown Mode" }
         val account = Store.account
         val password = randomBytes(32)
         val device = Api.registerDevice(account, sha256(password).hex())
@@ -115,6 +116,7 @@ object Links {
         Api.unlink(account, device)
         account.dropDevice(account.mailbox, device)
         account.linked = Api.devices(account).size > 1
+        Store.groups.value.forEach { Store.saveGroup(it.rotated()) }
     }
 
     fun awaitLink(token: String, key: ECKeyPair): Boolean {

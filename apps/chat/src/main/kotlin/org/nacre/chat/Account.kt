@@ -9,10 +9,10 @@ import java.util.Optional
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
-import org.signal.libsignal.metadata.InvalidMetadataMessageException
 import org.signal.libsignal.metadata.SealedSessionCipher
 import org.signal.libsignal.metadata.SealedSessionCipher.DecryptionResult
 import org.signal.libsignal.metadata.certificate.CertificateValidator
+import org.signal.libsignal.metadata.certificate.InvalidCertificateException
 import org.signal.libsignal.metadata.certificate.SenderCertificate
 import org.signal.libsignal.metadata.protocol.UnidentifiedSenderMessageContent
 import org.signal.libsignal.protocol.IdentityKey
@@ -22,6 +22,7 @@ import org.signal.libsignal.protocol.NoSessionException
 import org.signal.libsignal.protocol.ReusedBaseKeyException
 import org.signal.libsignal.protocol.SessionBuilder
 import org.signal.libsignal.protocol.SignalProtocolAddress
+import org.signal.libsignal.protocol.UntrustedIdentityException
 import org.signal.libsignal.protocol.ecc.ECKeyPair
 import org.signal.libsignal.protocol.ecc.ECPublicKey
 import org.signal.libsignal.protocol.fingerprint.NumericFingerprintGenerator
@@ -127,6 +128,9 @@ class Account private constructor(
         address: SignalProtocolAddress,
         key: IdentityKey
     ): IdentityChange {
+        if (address.name == local.name && key != identityKey) {
+            throw UntrustedIdentityException(address.name, key)
+        }
         val previous = getIdentity(address)
         write("identities", address.account(), key.serialize())
         val replaced = previous != null && previous != key
@@ -138,7 +142,10 @@ class Account private constructor(
         address: SignalProtocolAddress,
         key: IdentityKey,
         direction: Direction
-    ) = direction == Direction.RECEIVING || approved(address) == key
+    ): Boolean {
+        if (address.name == local.name) return key == identityKey
+        return direction == Direction.RECEIVING || approved(address) == key
+    }
 
     private fun approved(address: SignalProtocolAddress) =
         read("approved", address.account())?.let(::IdentityKey)
@@ -485,16 +492,10 @@ class Account private constructor(
     }
 
     @Synchronized
-    fun open(sealed: ByteArray, roots: List<String>): DecryptionResult {
-        fun decrypt(root: String) =
-            cipher().decrypt(validator(root), sealed, System.currentTimeMillis())
-        roots.dropLast(1).forEach { root ->
-            try {
-                return decrypt(root)
-            } catch (_: InvalidMetadataMessageException) {
-            }
-        }
-        return decrypt(roots.last())
+    fun open(sealed: ByteArray, roots: (String) -> List<String>): Opened {
+        val checker = RootChecker(roots)
+        val result = cipher().decrypt(checker, sealed, System.currentTimeMillis())
+        return Opened(result, checker.accepted ?: error("No root"))
     }
 
     private fun migrate() {
@@ -550,5 +551,23 @@ class Account private constructor(
             Vault.write(File(directory, "account"), state.toString().toByteArray())
             return load(directory)
         }
+    }
+}
+
+class Opened(val result: DecryptionResult, val root: String)
+
+private class RootChecker(private val roots: (String) -> List<String>) :
+    CertificateValidator(emptyList()) {
+    var accepted: String? = null
+
+    override fun validate(certificate: SenderCertificate, validationTime: Long) {
+        roots(certificate.senderUuid).forEach { root ->
+            val valid = runCatching {
+                CertificateValidator(ECPublicKey(root.unbase64()))
+                    .validate(certificate, validationTime)
+            }.isSuccess
+            if (valid) return run { accepted = root }
+        }
+        throw InvalidCertificateException("Untrusted server for this sender")
     }
 }

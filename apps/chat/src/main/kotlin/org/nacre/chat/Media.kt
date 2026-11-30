@@ -108,6 +108,10 @@ private fun readAttachment(context: Context, uri: Uri): Pair<Attachment, ByteArr
     }
     val photo = mime.startsWith("image/") && mime != "image/gif"
     val image = if (photo) shrink(resolver, uri) else null
+    if (photo && image == null) {
+        notify(context, "Couldn't process this photo")
+        return null
+    }
     val bytes = image ?: resolver.openInputStream(uri)?.use {
         it.readNBytes(MAX_ATTACHMENT + 1)
     } ?: return null

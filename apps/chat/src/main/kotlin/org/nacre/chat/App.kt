@@ -67,7 +67,7 @@ fun openApp(context: Context, chat: String?): PendingIntent = PendingIntent.getA
 )
 
 fun notifyMessage(context: Context, chat: String) {
-    val settings = Store.settings.value
+    val settings = Store.settings.value.effective
     if (chat in settings.muted) return
     val last = Store.messages.value.lastOrNull { it.chat == chat }
     val title = if (settings.reveal == Reveal.Nothing) "Chat" else Store.title(chat)

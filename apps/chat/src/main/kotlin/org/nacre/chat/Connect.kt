@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -56,10 +57,15 @@ fun ConnectScreen(back: () -> Unit, open: (String) -> Unit) {
     var pasted by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
     var clipboard by remember { mutableStateOf(false) }
+    var denied by remember { mutableStateOf(false) }
     val clipboardManager = context.getSystemService(ClipboardManager::class.java)
-    val camera = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { scanning = it }
+    val camera =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) {
+            scanning = it
+            denied = !it
+        }
 
     LaunchedEffect(Unit) {
         clipboard = clipboardManager.primaryClipDescription?.hasMimeType("text/*") == true
@@ -87,7 +93,8 @@ fun ConnectScreen(back: () -> Unit, open: (String) -> Unit) {
                 add(text)
             }
             Box(
-                Modifier.align(Alignment.Center)
+                Modifier
+                    .align(Alignment.Center)
                     .size(260.dp)
                     .border(3.dp, Color.White, RoundedCornerShape(28.dp))
             )
@@ -105,7 +112,7 @@ fun ConnectScreen(back: () -> Unit, open: (String) -> Unit) {
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         TopBar("Add contact", back)
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
@@ -130,7 +137,7 @@ fun ConnectScreen(back: () -> Unit, open: (String) -> Unit) {
                             add(text?.toString().orEmpty())
                         }) {
                             Icon(painterResource(R.drawable.ic_paste), null)
-                            Text("  Paste")
+                            Text("Paste", Modifier.padding(start = 8.dp))
                         }
                     }
                 }
@@ -141,7 +148,15 @@ fun ConnectScreen(back: () -> Unit, open: (String) -> Unit) {
                 Modifier.fillMaxWidth().height(56.dp)
             ) {
                 Icon(painterResource(R.drawable.ic_scan), null)
-                Text("   Scan their code")
+                Text("Scan their code", Modifier.padding(start = 12.dp))
+            }
+
+            if (denied) {
+                Text(
+                    "Allow camera access in Android settings to scan codes.",
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
             }
 
             Card(
@@ -160,17 +175,18 @@ fun ConnectScreen(back: () -> Unit, open: (String) -> Unit) {
                     QrCode(link, "Your code")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton({
-                            val send = Intent(Intent.ACTION_SEND)
-                                .setType("text/plain")
-                                .putExtra(Intent.EXTRA_TEXT, link)
+                            val send =
+                                Intent(Intent.ACTION_SEND)
+                                    .setType("text/plain")
+                                    .putExtra(Intent.EXTRA_TEXT, link)
                             context.startActivity(Intent.createChooser(send, null))
                         }) {
                             Icon(painterResource(R.drawable.ic_share), null)
-                            Text("  Share link")
+                            Text("Share link", Modifier.padding(start = 8.dp))
                         }
                         FilledTonalButton({ copy(context, link) }) {
                             Icon(painterResource(R.drawable.ic_copy), null)
-                            Text("  Copy")
+                            Text("Copy", Modifier.padding(start = 8.dp))
                         }
                     }
                     TextButton({
@@ -235,6 +251,9 @@ fun InviteDialog(invite: Invite, dismiss: () -> Unit, opened: (String) -> Unit) 
                         color = MaterialTheme.colorScheme.error
                     )
                     return@Column
+                }
+                if (invite.server != Server.DEFAULT) {
+                    Text("Uses another server: ${invite.server.host}")
                 }
                 Text("Only add people you know. Safety number:")
                 Text(Links.safetyNumber(invite), fontFamily = FontFamily.Monospace)

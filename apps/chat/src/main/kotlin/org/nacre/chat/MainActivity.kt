@@ -27,16 +27,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +55,9 @@ enum class Screen {
     Chats,
     NewChat,
     Connect,
-    Settings;
+    Devices,
+    Settings
+    ;
 
     companion object {
         fun named(name: String?) = entries.find { it.name == name }
@@ -62,7 +69,10 @@ private const val TOKEN = "token"
 private fun launchToken(context: Context): String {
     val preferences = context.getSharedPreferences("launch", Context.MODE_PRIVATE)
     preferences.getString(TOKEN, null)?.let { return it }
-    val token = java.util.UUID.randomUUID().toString()
+    val token =
+        java.util.UUID
+            .randomUUID()
+            .toString()
     preferences.edit().putString(TOKEN, token).apply()
     return token
 }
@@ -81,7 +91,7 @@ class MainActivity : ComponentActivity() {
     private val chat = mutableStateOf<String?>(null)
     private val shared = mutableStateOf<Shared?>(null)
     private val invite = mutableStateOf<Invite?>(null)
-    private val locked = mutableStateOf(Store.settings.value.lock)
+    private val locked = mutableStateOf(Store.settings.value.effective.lock)
     private var hiddenAt = Long.MAX_VALUE
     private val debuggable
         get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -90,7 +100,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
-        if (Store.settings.value.secureScreen && !debuggable) {
+        if (Store.settings.value.effective.secureScreen && !debuggable) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         Screen.named(savedInstanceState?.getString("screen"))?.let { screen.value = it }
@@ -124,7 +134,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val settings = Store.settings.value
+        val settings = Store.settings.value.effective
         val away = SystemClock.elapsedRealtime() - hiddenAt
         if (settings.lock && away >= settings.lockTimeout * 1000L) locked.value = true
         Sync.foreground = true
@@ -142,7 +152,7 @@ class MainActivity : ComponentActivity() {
         if (!Store.settings.value.background) Sync.stop()
         if (isChangingConfigurations) return
         hiddenAt = SystemClock.elapsedRealtime()
-        val settings = Store.settings.value
+        val settings = Store.settings.value.effective
         if (settings.lock && settings.lockTimeout == 0) locked.value = true
     }
 
@@ -175,10 +185,11 @@ class MainActivity : ComponentActivity() {
             }
 
             Intent.ACTION_SEND -> {
-                val stream = intent.getParcelableExtra(
-                    Intent.EXTRA_STREAM,
-                    Uri::class.java
-                )
+                val stream =
+                    intent.getParcelableExtra(
+                        Intent.EXTRA_STREAM,
+                        Uri::class.java
+                    )
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                 shared.value = stream?.let(Shared::File) ?: text?.let(Shared::Text)
                 chat.value = null
@@ -219,8 +230,19 @@ class MainActivity : ComponentActivity() {
                 Screen.Chats -> ChatsScreen(shared.value != null, open, navigate)
                 Screen.NewChat -> NewChatScreen(home, navigate, open)
                 Screen.Connect -> ConnectScreen(home, open)
+                Screen.Devices -> DevicesScreen(home)
                 Screen.Settings -> SettingsScreen(this@MainActivity, home)
             }
+        }
+    }
+
+    @Composable
+    private fun DevicesScreen(back: () -> Unit) = Column(Modifier.fillMaxSize()) {
+        TopBar("Linked devices", back)
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()
+        ) {
+            DevicesSettings(this@MainActivity)
         }
     }
 
@@ -240,10 +262,14 @@ class MainActivity : ComponentActivity() {
 
     private fun share(item: Shared, chat: String) {
         when (item) {
-            is Shared.Text -> Sync.sendText(chat, item.text)
+            is Shared.Text -> {
+                Sync.sendText(chat, item.text)
+            }
 
-            is Shared.File -> sendAttachment(this, item.uri) {
-                Sync.sendText(chat, "", attachment = it)
+            is Shared.File -> {
+                sendAttachment(this, item.uri) {
+                    Sync.sendText(chat, "", attachment = it)
+                }
             }
         }
     }
@@ -274,13 +300,14 @@ private fun WithVoiceBar(content: @Composable () -> Unit) {
 
 @Composable
 fun LockScreen(unlock: () -> Unit) {
+    LaunchedEffect(Unit) { unlock() }
     Column(
         Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(painterResource(R.drawable.ic_key), null, Modifier.size(48.dp))
-        Text("Chat is locked")
+        Text("Chat is locked", style = MaterialTheme.typography.titleLarge)
         Button(onClick = unlock) { Text("Unlock") }
     }
 }
