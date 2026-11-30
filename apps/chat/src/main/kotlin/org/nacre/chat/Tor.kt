@@ -68,6 +68,8 @@ data class Server(val host: String, val root: String) {
     companion object {
         val DEFAULT = Server(ONION, TRUST_ROOT)
 
+        fun of(text: String) = parse(text) ?: DEFAULT
+
         fun parse(text: String): Server? = runCatching {
             val body = text.trim().removePrefix("nacre-server:").removePrefix("//")
             val host = body.substringBefore("#").lowercase()
@@ -115,20 +117,13 @@ object Tor {
         val directory = File(context.noBackupFilesDir, "tor").apply { mkdirs() }
         socks = File(directory, "socks:1").apply { delete() }
         val settings = Store.settings.value
-        val config = buildString {
-            append("SocksPort unix:${socks.path} IsolateSOCKSAuth\n")
-            append(
-                "HTTPTunnelPort 0\nConnectionPadding 1\nSafeLogging 1\nConfluxEnabled 0\n"
-            )
-            append(bridges(context, settings.bridge, settings.bridgeLine))
-        }
+        val config = "SocksPort unix:${socks.path} IsolateSOCKSAuth\n" +
+            "HTTPTunnelPort 0\nConnectionPadding 1\nSafeLogging 1\nConfluxEnabled 0\n" +
+            bridges(context, settings.bridge, settings.bridgeLine)
         TorService.getTorrc(context).writeText(config)
         val intent = Intent(context, TorService::class.java)
-        bound = context.applicationContext.bindService(
-            intent,
-            connection,
-            Context.BIND_AUTO_CREATE
-        )
+        bound = context.applicationContext
+            .bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
     private fun bridges(context: Context, bridge: Bridge, custom: String): String {
@@ -242,57 +237,62 @@ object Api {
     @Volatile
     private var circuit = randomBytes(8).hex()
 
-    private fun auth(account: Account) = "Authorization" to account.authorization
-
     private fun Reply.expect(vararg codes: Int) = also {
-        headers["date"]?.let { date ->
-            runCatching {
-                val server = ZonedDateTime.parse(
-                    date,
-                    DateTimeFormatter.RFC_1123_DATE_TIME
-                )
-                val offset =
-                    server.toInstant().toEpochMilli() - System.currentTimeMillis()
-                clockOffset = offset.coerceIn(-3_600_000, 3_600_000)
-            }
-        }
+        headers["date"]?.let(::syncClock)
         if (code !in codes) throw ServerError(code)
+    }
+
+    private fun syncClock(date: String) = runCatching {
+        val server = ZonedDateTime.parse(date, DateTimeFormatter.RFC_1123_DATE_TIME)
+        val offset = server.toInstant().toEpochMilli() - System.currentTimeMillis()
+        clockOffset = offset.coerceIn(-3_600_000, 3_600_000)
     }
 
     private fun checked(mailbox: String) = mailbox.also { require(isMailbox(it)) }
 
+    private fun own(
+        account: Account,
+        method: String,
+        path: String,
+        body: ByteArray = ByteArray(0),
+        headers: Map<String, String> = emptyMap()
+    ): Reply {
+        val signed = headers + ("Authorization" to account.authorization)
+        return Tor.request(method, path, circuit, signed, body)
+    }
+
+    private fun anonymous(
+        server: Server,
+        method: String,
+        path: String,
+        headers: Map<String, String>,
+        body: ByteArray = ByteArray(0)
+    ) = Tor.request(method, path, headers = headers, body = body, host = server.host)
+
     fun publishKeys(account: Account, keys: JSONObject) {
         val body = keys.toString().toByteArray()
         listOf(18, 22).forEach { bits ->
-            val headers = mapOf(auth(account), "Pow" to work(account.mailbox, body, bits))
-            val reply = Tor.request("PUT", "/v1/keys", circuit, headers, body)
+            val pow = mapOf("Pow" to work(account.mailbox, body, bits))
+            val reply = own(account, "PUT", "/v1/keys", body, pow)
             if (reply.code != 402) return reply.expect(204).let { }
         }
         throw ServerError(402)
     }
 
     fun fetchKeys(server: Server, mailbox: String): JSONObject? {
-        val headers = mapOf("Pow" to work(checked(mailbox), ByteArray(0)))
-        val path = "/v1/keys/$mailbox"
-        val reply = Tor.request("GET", path, headers = headers, host = server.host)
-            .expect(200, 404)
+        val pow = mapOf("Pow" to work(checked(mailbox), ByteArray(0)))
+        val reply = anonymous(server, "GET", "/v1/keys/$mailbox", pow).expect(200, 404)
         return if (reply.code == 200) JSONObject(String(reply.body)) else null
     }
 
-    fun certificate(account: Account): ByteArray = Tor.request(
-        "GET",
-        "/v1/certificate",
-        circuit,
-        mapOf(auth(account))
-    ).expect(200).body
+    fun certificate(account: Account): ByteArray =
+        own(account, "GET", "/v1/certificate").expect(200).body
 
     private fun frames(messages: List<Sealed>): ByteArray {
-        val size = messages.sumOf { 12 + it.body.size }
-        val buffer = ByteBuffer.allocate(size)
+        val buffer = ByteBuffer.allocate(messages.sumOf { 12 + it.body.size })
         messages.forEach {
-            buffer.putInt(
-                it.device
-            ).putInt(it.registration).putInt(it.body.size).put(it.body)
+            buffer.putInt(it.device).putInt(it.registration)
+            buffer.putInt(it.body.size).put(it.body)
         }
         return buffer.array()
     }
@@ -303,88 +303,59 @@ object Api {
         val listing = single?.let { "Devices" to "1:${it.registration}" }
             ?: ("Content-Type" to "application/x-nacre-devices")
         val headers = mapOf("Pow" to work(checked(mailbox), body), listing)
-        val path = "/v1/inbox/$mailbox"
-        val reply = Tor.request(
-            "POST",
-            path,
-            headers = headers,
-            body = body,
-            host = server.host
-        )
-        return reply.expect(204, 404, 409, 410)
+        return anonymous(server, "POST", "/v1/inbox/$mailbox", headers, body)
+            .expect(204, 404, 409, 410)
     }
 
     fun registerDevice(account: Account, passwordHash: String): Int {
-        val body = passwordHash.toByteArray()
-        val reply = Tor.request(
-            "POST",
-            "/v1/devices",
-            circuit,
-            mapOf(auth(account)),
-            body
-        )
+        val reply = own(account, "POST", "/v1/devices", passwordHash.toByteArray())
         return JSONObject(String(reply.expect(200).body)).getInt("deviceId")
     }
 
     fun devices(account: Account): List<Int> {
-        val reply = Tor.request("GET", "/v1/devices", circuit, mapOf(auth(account)))
-        return JSONArray(String(reply.expect(200).body)).objects().map { it.getInt("id") }
+        val reply = own(account, "GET", "/v1/devices").expect(200)
+        return JSONArray(String(reply.body)).objects().map { it.getInt("id") }
     }
 
     fun unlink(account: Account, device: Int) {
-        val path = "/v1/devices/$device"
-        Tor.request("DELETE", path, circuit, mapOf(auth(account))).expect(204)
+        own(account, "DELETE", "/v1/devices/$device").expect(204)
     }
 
     fun provide(server: Server, token: String, body: ByteArray) {
-        val headers = mapOf("Pow" to work("provision", body))
-        val path = "/v1/provision/${checked(token)}"
-        Tor.request(
-            "PUT",
-            path,
-            headers = headers,
-            body = body,
-            host = server.host
-        ).expect(204)
+        val pow = mapOf("Pow" to work("provision", body))
+        anonymous(server, "PUT", "/v1/provision/${checked(token)}", pow, body).expect(204)
     }
 
     fun collect(server: Server, token: String): ByteArray? {
         val path = "/v1/provision/${checked(token)}"
-        val reply = Tor.request(
-            "GET",
-            path,
-            headers = mapOf("Wait" to "25"),
-            host = server.host
-        )
-        return reply.expect(200, 204).body.takeIf { reply.code == 200 }
+        val reply = anonymous(server, "GET", path, mapOf("Wait" to "25")).expect(200, 204)
+        return reply.body.takeIf { reply.code == 200 }
     }
 
     fun deliverMany(server: Server, sealed: ByteArray, recipients: Int): List<String> {
         val bits =
             18 + Integer.numberOfTrailingZeros(Integer.highestOneBit(recipients * 2 - 1))
-        val headers = mapOf("Pow" to work("multi", sealed, bits))
-        val reply = Tor.request(
-            "POST",
-            "/v1/multi",
-            headers = headers,
-            body = sealed,
-            host = server.host
-        )
-            .expect(200)
-        val failed = JSONArray(String(reply.body))
-        return List(failed.length(), failed::getString).filter(::isMailbox)
+        val pow = mapOf("Pow" to work("multi", sealed, bits))
+        val reply = anonymous(server, "POST", "/v1/multi", pow, sealed).expect(200)
+        return JSONArray(String(reply.body)).strings().filter(::isMailbox)
     }
 
     fun discard(body: ByteArray) {
-        val headers = mapOf("Pow" to work("discard", body))
-        Tor.request("POST", "/v1/discard", headers = headers, body = body).expect(204)
+        val pow = mapOf("Pow" to work("discard", body))
+        anonymous(
+            Store.settings.value.server,
+            "POST",
+            "/v1/discard",
+            pow,
+            body
+        ).expect(204)
     }
 
     fun receive(account: Account, acknowledged: String?, wait: Int): Reply {
-        val headers = mapOf(auth(account), "Wait" to "$wait") +
+        val headers = mapOf("Wait" to "$wait") +
             listOfNotNull(acknowledged?.takeIf(::isMailbox)?.let { "Ack" to it })
         return try {
-            Tor.request("GET", "/v1/inbox", circuit, headers).expect(200, 204, 401, 404)
+            own(account, "GET", "/v1/inbox", headers = headers).expect(200, 204, 401, 404)
         } catch (error: IOException) {
             circuit = randomBytes(8).hex()
             throw error
@@ -392,7 +363,7 @@ object Api {
     }
 
     fun close(account: Account) {
-        Tor.request("DELETE", "/v1/account", circuit, mapOf(auth(account))).expect(204)
+        own(account, "DELETE", "/v1/account").expect(204)
     }
 
     private fun work(scope: String, body: ByteArray, bits: Int = 18): String {

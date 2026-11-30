@@ -274,9 +274,8 @@ fun VoiceBar(modifier: Modifier = Modifier) {
                         maxLines = 1
                     )
                     Text(
-                        "Voice message · ${clock(
-                            current.position
-                        )} / ${clock(current.duration)}",
+                        "Voice message · ${clock(current.position)} / " +
+                            clock(current.duration),
                         style = MaterialTheme.typography.labelSmall
                     )
                 }

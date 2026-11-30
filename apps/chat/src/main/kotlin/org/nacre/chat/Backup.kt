@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +41,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.flow.first
 
 class WrongSecretException : Exception("Wrong passphrase or recovery code")
 
@@ -132,12 +134,8 @@ object Backup {
         ZipInputStream(archive.inputStream()).use { zip ->
             generateSequence { zip.nextEntry }.forEach { entry ->
                 val parts = entry.name.split("/")
-                require(
-                    parts.first() in INCLUDED &&
-                        parts.none {
-                            it == ".." || it.isEmpty()
-                        }
-                )
+                val unsafe = parts.any { it == ".." || it.isEmpty() }
+                require(parts.first() in INCLUDED && !unsafe)
                 entries[entry.name] = zip.readBytes()
             }
         }

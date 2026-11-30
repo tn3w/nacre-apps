@@ -54,6 +54,8 @@ fun ByteArray.urlBase64(): String =
 
 fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
+fun String.unhex() = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
 fun sha256(bytes: ByteArray): ByteArray =
     MessageDigest.getInstance("SHA-256").digest(bytes)
 
@@ -63,11 +65,7 @@ fun isMailbox(text: String) =
     text.length == 32 && text.all { it in '0'..'9' || it in 'a'..'f' }
 
 fun uuidOf(mailbox: String): UUID {
-    val bytes = ByteBuffer.wrap(
-        mailbox.chunked(2).map {
-            it.toInt(16).toByte()
-        }.toByteArray()
-    )
+    val bytes = ByteBuffer.wrap(mailbox.unhex())
     return UUID(bytes.long, bytes.long)
 }
 
@@ -246,9 +244,7 @@ class Account private constructor(
     fun pin(mailbox: String, identity: IdentityKey, introduced: Boolean = false) {
         val current = identity(mailbox)
         if (current != null && !(introduced(mailbox) && !introduced)) return
-        if (current != null &&
-            current != identity
-        ) {
+        if (current != null && current != identity) {
             return replaceIdentity(mailbox, identity)
         }
         approve(mailbox, identity, introduced)
@@ -452,12 +448,11 @@ class Account private constructor(
         certificate = candidate
     }
 
-    private fun sender() = certificate
-        ?: read("certificate", "sender")?.let(::SenderCertificate)?.also {
-            certificate =
-                it
-        }
-        ?: error("No sender certificate yet")
+    private fun sender(): SenderCertificate {
+        certificate?.let { return it }
+        val stored = read("certificate", "sender") ?: error("No sender certificate yet")
+        return SenderCertificate(stored).also { certificate = it }
+    }
 
     private fun cipher(store: SignalProtocolStore = this) =
         SealedSessionCipher(store, uuidOf(mailbox), null, device)
@@ -491,21 +486,15 @@ class Account private constructor(
 
     @Synchronized
     fun open(sealed: ByteArray, roots: List<String>): DecryptionResult {
+        fun decrypt(root: String) =
+            cipher().decrypt(validator(root), sealed, System.currentTimeMillis())
         roots.dropLast(1).forEach { root ->
             try {
-                return cipher().decrypt(
-                    validator(root),
-                    sealed,
-                    System.currentTimeMillis()
-                )
+                return decrypt(root)
             } catch (_: InvalidMetadataMessageException) {
             }
         }
-        return cipher().decrypt(
-            validator(roots.last()),
-            sealed,
-            System.currentTimeMillis()
-        )
+        return decrypt(roots.last())
     }
 
     private fun migrate() {
@@ -518,18 +507,9 @@ class Account private constructor(
         if (identity(mailbox) == null) approve(mailbox, identityKey, false)
     }
 
-    private fun uuidBytes(mailbox: String) =
-        mailbox.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-
     fun safetyNumber(mailbox: String, identity: IdentityKey): String =
         NumericFingerprintGenerator(5200)
-            .createFor(
-                2,
-                uuidBytes(this.mailbox),
-                identityKey,
-                uuidBytes(mailbox),
-                identity
-            )
+            .createFor(2, this.mailbox.unhex(), identityKey, mailbox.unhex(), identity)
             .displayableFingerprint.displayText
             .chunked(5)
             .joinToString(" ")

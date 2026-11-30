@@ -5,11 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.hardware.biometrics.BiometricManager.Authenticators
-import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.Bundle
-import android.os.CancellationSignal
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -86,12 +83,13 @@ class MainActivity : ComponentActivity() {
     private val invite = mutableStateOf<Invite?>(null)
     private val locked = mutableStateOf(Store.settings.value.lock)
     private var hiddenAt = Long.MAX_VALUE
+    private val debuggable
+        get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
-        val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         if (Store.settings.value.secureScreen && !debuggable) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
@@ -156,7 +154,6 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         val own = intent.getStringExtra(TOKEN) == launchToken(this)
         if (own || debuggable) {
             Screen.named(intent.getStringExtra("tab"))?.let {
@@ -167,7 +164,7 @@ class MainActivity : ComponentActivity() {
         if (own) intent.getStringExtra("chat")?.let { chat.value = it }
         when (intent.action) {
             Intent.ACTION_VIEW -> {
-                val parsed = intent.dataString?.let(Sync::parseInvite)
+                val parsed = intent.dataString?.let(Links::parseInvite)
                 val known = parsed?.let { Store.contact(it.mailbox) }
                 if (known != null && known.identity == parsed.identity) {
                     chat.value = known.mailbox
@@ -190,26 +187,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun unlock() {
-        val prompt = BiometricPrompt.Builder(this)
-            .setTitle("Unlock Chat")
-            .setAllowedAuthenticators(
-                Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL
-            )
-            .build()
-        val callback = object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(
-                result: BiometricPrompt.AuthenticationResult
-            ) {
-                locked.value = false
-            }
-        }
-        prompt.authenticate(CancellationSignal(), mainExecutor, callback)
-    }
+    private fun unlock() = prompt(this, "Unlock Chat") { locked.value = false }
 
     @Composable
     private fun ChatApp() {
         val home = { screen.value = Screen.Chats }
+        val navigate = { next: Screen -> screen.value = next }
         val open = { key: String ->
             shared.value?.let { share(it, key) }
             shared.value = null
@@ -233,15 +216,9 @@ class MainActivity : ComponentActivity() {
                 return@AnimatedContent ThreadScreen(opened, { chat.value = null }, open)
             }
             when (current) {
-                Screen.Chats -> ChatsScreen(shared.value != null, open) {
-                    screen.value =
-                        it
-                }
-
-                Screen.NewChat -> NewChatScreen(home, { screen.value = it }, open)
-
+                Screen.Chats -> ChatsScreen(shared.value != null, open, navigate)
+                Screen.NewChat -> NewChatScreen(home, navigate, open)
                 Screen.Connect -> ConnectScreen(home, open)
-
                 Screen.Settings -> SettingsScreen(this@MainActivity, home)
             }
         }

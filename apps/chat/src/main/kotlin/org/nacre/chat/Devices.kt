@@ -4,15 +4,8 @@ import android.Manifest
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -28,11 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
 import kotlinx.coroutines.Dispatchers
@@ -109,21 +99,12 @@ fun DevicesSettings(activity: Activity) {
         }
     }
     status?.let { Note(it) }
-    if (account.primary && Store.contacts.value.isEmpty() &&
-        Store.groups.value.isEmpty()
-    ) {
-        LinkThisDevice(activity)
-    }
+    if (account.primary && Store.chats().isEmpty()) LinkThisDevice(activity)
 
     if (scanning) {
-        Dialog({ scanning = false }) {
-            Box(Modifier.fillMaxWidth().height(360.dp)) {
-                QrScanner { text ->
-                    scanning = false
-                    request = Sync.parseLink(text)
-                    if (request == null) status = "That isn't a device link code."
-                }
-            }
+        ScanDialog({ scanning = false }) { text ->
+            request = Links.parseLink(text)
+            if (request == null) status = "That isn't a device link code."
         }
     }
     if (typing) {
@@ -137,7 +118,7 @@ fun DevicesSettings(activity: Activity) {
             request = null
             authenticate(activity, "Link ${pending.name}") {
                 status = "Linking…"
-                run({ Sync.link(pending) }, "${pending.name} is linked")
+                run({ Links.link(pending) }, "${pending.name} is linked")
             }
         }
     }
@@ -148,14 +129,14 @@ fun DevicesSettings(activity: Activity) {
                 "encrypting to it on their next message.",
             "Unlink",
             { unlinking = null }
-        ) { run({ Sync.unlink(device) }, "${deviceName(device)} is unlinked") }
+        ) { run({ Links.unlink(device) }, "${deviceName(device)} is unlinked") }
     }
 }
 
 @Composable
 private fun EnterCode(dismiss: () -> Unit, found: (LinkRequest) -> Unit) {
     var code by rememberSaveable { mutableStateOf("") }
-    val request = Sync.parseLink(code)
+    val request = Links.parseLink(code)
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Device link code") },
@@ -168,9 +149,9 @@ private fun EnterCode(dismiss: () -> Unit, found: (LinkRequest) -> Unit) {
             )
         },
         confirmButton = {
-            TextButton({
-                request?.let(found)
-            }, enabled = request != null) { Text("Next") }
+            TextButton({ request?.let(found) }, enabled = request != null) {
+                Text("Next")
+            }
         },
         dismissButton = { TextButton(dismiss) { Text("Cancel") } }
     )
@@ -200,7 +181,7 @@ private fun LinkThisDevice(activity: Activity) {
     val token = remember { randomBytes(16).hex() }
     var code by remember { mutableStateOf<String?>(null) }
 
-    TextButton({ code = Sync.linkCode(token, key) }, Modifier.padding(8.dp)) {
+    TextButton({ code = Links.linkCode(token, key) }, Modifier.padding(8.dp)) {
         Text("Use this phone as a linked device")
     }
     val shown = code ?: return
@@ -209,7 +190,7 @@ private fun LinkThisDevice(activity: Activity) {
     LaunchedEffect(shown) {
         while (true) {
             val linked = withContext(Dispatchers.IO) {
-                runCatching { Sync.awaitLink(token, key) }.getOrDefault(false)
+                runCatching { Links.awaitLink(token, key) }.getOrDefault(false)
             }
             if (linked) return@LaunchedEffect lifecycle.withResumed { restart(activity) }
             delay(1_000)
@@ -225,13 +206,7 @@ private fun LinkThisDevice(activity: Activity) {
                         "device and scan this code. This phone's empty account is " +
                         "replaced."
                 )
-                Image(
-                    remember(shown) { qr(shown).asImageBitmap() },
-                    "Link code",
-                    Modifier.padding(top = 16.dp).size(240.dp)
-                        .background(Color.White, RoundedCornerShape(16.dp))
-                        .padding(12.dp)
-                )
+                QrCode(shown, "Link code", Modifier.padding(top = 16.dp))
             }
         },
         confirmButton = { TextButton({ code = null }) { Text("Cancel") } }

@@ -1,10 +1,12 @@
 package org.nacre.chat
 
+import android.app.ActivityManager
 import android.app.UiModeManager
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
@@ -42,7 +44,7 @@ data class Contact(
             name = clean(json.optString("name")),
             verified = json.optBoolean("verified"),
             changedIdentity = json.optString("changedIdentity").ifEmpty { null },
-            server = Server.parse(json.optString("server")) ?: Server.DEFAULT
+            server = Server.of(json.optString("server"))
         )
     }
 }
@@ -53,32 +55,25 @@ data class Group(
     val admins: List<String>,
     val members: List<Contact>,
     val adminsOnly: Boolean = true,
-    val distribution: String = java.util.UUID.randomUUID().toString(),
+    val distribution: String = UUID.randomUUID().toString(),
     val keyed: Set<String> = emptySet()
 ) {
     val key get() = "g:$id"
 
-    fun wire(): JSONObject = JSONObject()
-        .put("id", id)
-        .put("name", name)
-        .put("admins", JSONArray(admins))
-        .put("adminsOnly", adminsOnly)
-        .put(
-            "members",
-            JSONArray(
-                members.map {
-                    it.wire(
-                        if (it.mailbox ==
-                            Store.account.mailbox
-                        ) {
-                            it.name
-                        } else {
-                            ""
-                        }
-                    )
-                }
-            )
-        )
+    fun wire(): JSONObject {
+        val me = Store.account.mailbox
+        val wired = members.map { it.wire(if (it.mailbox == me) it.name else "") }
+        return JSONObject()
+            .put("id", id)
+            .put("name", name)
+            .put("admins", JSONArray(admins))
+            .put("adminsOnly", adminsOnly)
+            .put("members", JSONArray(wired))
+    }
+
+    fun has(mailbox: String) = members.any { it.mailbox == mailbox }
+
+    fun rotated() = copy(distribution = UUID.randomUUID().toString(), keyed = emptySet())
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -97,7 +92,7 @@ data class Group(
             members = json.getJSONArray("members").objects().map(Contact::fromJson),
             adminsOnly = json.optBoolean("adminsOnly", true),
             distribution = json.optString("distribution").ifEmpty {
-                java.util.UUID.randomUUID().toString()
+                UUID.randomUUID().toString()
             },
             keyed = json.optJSONArray("keyed")?.strings().orEmpty().toSet()
         )
@@ -151,6 +146,12 @@ data class Message(
 ) {
     val mine get() = from.isEmpty()
 
+    fun reacted(sender: String, emoji: String): Message {
+        val others = reactions - sender
+        val updated = if (emoji.isEmpty()) others else others + (sender to emoji)
+        return copy(reactions = updated)
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("chat", chat)
@@ -179,17 +180,7 @@ data class Message(
             forwarded = json.optBoolean("forwarded"),
             edited = json.optBoolean("edited"),
             deleted = json.optBoolean("deleted"),
-            reactions =
-                json
-                    .optJSONObject("reactions")
-                    ?.let { reactions ->
-                        reactions.keys().asSequence().associateWith {
-                            reactions
-                                .getString(
-                                    it
-                                )
-                        }
-                    }.orEmpty(),
+            reactions = json.optJSONObject("reactions").toMap(JSONObject::getString),
             attachment = json.optJSONObject("attachment")?.let(Attachment::fromJson),
             timer = json.optInt("timer"),
             expireAt = json.optLong("expireAt")
@@ -282,7 +273,7 @@ data class Settings(
             cover = json.enum("cover", Cover.Open),
             bridge = json.enum("bridge", Bridge.Snowflake),
             bridgeLine = json.optString("bridgeLine"),
-            server = Server.parse(json.optString("server")) ?: Server.DEFAULT,
+            server = Server.of(json.optString("server")),
             background = json.optBoolean("background", true),
             lock = json.optBoolean("lock"),
             lockTimeout = json.optInt("lockTimeout"),
@@ -306,18 +297,18 @@ data class Settings(
             favorites = json.stringSet("favorites"),
             muted = json.stringSet("muted"),
             archived = json.stringSet("archived"),
-            timers =
-                json
-                    .optJSONObject("timers")
-                    ?.let { timers ->
-                        timers.keys().asSequence().associateWith { timers.getInt(it) }
-                    }.orEmpty()
+            timers = json.optJSONObject("timers").toMap(JSONObject::getInt)
         )
     }
 }
 
 inline fun <reified T : Enum<T>> JSONObject.enum(key: String, default: T) =
     enumValues<T>().find { it.name == optString(key) } ?: default
+
+fun <T> JSONObject?.toMap(read: JSONObject.(String) -> T): Map<String, T> =
+    this?.keys()?.asSequence()?.associateWith { read(it) }.orEmpty()
+
+fun Set<String>.toggled(item: String) = if (item in this) this - item else this + item
 
 fun JSONObject.stringSet(key: String) = optJSONArray(key)?.strings().orEmpty().toSet()
 
@@ -363,20 +354,17 @@ object Store {
         groups.value = json.getJSONArray("groups").objects().map(Group::fromJson)
         messages.value = json.getJSONArray("messages").objects().map(Message::fromJson)
         settings.value = Settings.fromJson(json.getJSONObject("settings"))
-        invites.value = json.getJSONObject("invites").let { invites ->
-            invites.keys().asSequence().associateWith { invites.getLong(it) }
-        }
+        invites.value = json.getJSONObject("invites").toMap(JSONObject::getLong)
     }
 
     @Synchronized
     fun save() {
-        val json =
-            JSONObject()
-                .put("contacts", JSONArray(contacts.value.map(Contact::toJson)))
-                .put("groups", JSONArray(groups.value.map(Group::toJson)))
-                .put("messages", JSONArray(messages.value.map(Message::toJson)))
-                .put("settings", settings.value.toJson())
-                .put("invites", JSONObject(invites.value))
+        val json = JSONObject()
+            .put("contacts", JSONArray(contacts.value.map(Contact::toJson)))
+            .put("groups", JSONArray(groups.value.map(Group::toJson)))
+            .put("messages", JSONArray(messages.value.map(Message::toJson)))
+            .put("settings", settings.value.toJson())
+            .put("invites", JSONObject(invites.value))
         Vault.write(File(directory, "store"), json.toString().toByteArray())
     }
 
@@ -397,7 +385,7 @@ object Store {
         invites.value = emptyMap()
         settings.value = Settings(
             name = clean(payload.optString("name")),
-            server = Server.parse(payload.optString("server")) ?: Server.DEFAULT
+            server = Server.of(payload.optString("server"))
         )
         account = linked
         save()
@@ -412,10 +400,8 @@ object Store {
 
     fun group(key: String) = groups.value.find { it.key == key }
 
-    fun peer(mailbox: String) =
-        contact(mailbox) ?: groups.value.firstNotNullOfOrNull { group ->
-            group.members.find { it.mailbox == mailbox }
-        }
+    fun peer(mailbox: String) = contact(mailbox)
+        ?: groups.value.flatMap { it.members }.find { it.mailbox == mailbox }
 
     fun name(mailbox: String) = when (mailbox) {
         "" -> "You"
@@ -443,10 +429,16 @@ object Store {
         save()
     }
 
-    fun message(chat: String, id: String) = messages.value.find {
-        it.chat == chat &&
-            it.id == id
-    }
+    fun message(chat: String, id: String) =
+        messages.value.find { it.chat == chat && it.id == id }
+
+    fun chats() = contacts.value.map { it.mailbox } + groups.value.map { it.key }
+
+    fun known(mailbox: String) =
+        contact(mailbox) != null || groups.value.any { it.has(mailbox) }
+
+    fun setTimer(chat: String, seconds: Int) =
+        settings { it.copy(timers = it.timers + (chat to seconds)) }
 
     private fun remove(matches: (Message) -> Boolean) {
         val removed = messages.value.filter(matches)
@@ -455,17 +447,15 @@ object Store {
         save()
     }
 
-    fun deleteMessage(message: Message) = remove {
-        it.chat == message.chat &&
-            it.id == message.id
-    }
+    fun deleteMessage(message: Message) =
+        remove { it.chat == message.chat && it.id == message.id }
 
     fun deleteAttachment(message: Message) {
         val attachment = message.attachment ?: return
         File(directory, "attachments/${attachment.id}").delete()
-        cache.listFiles()?.filter {
-            it.name.startsWith(attachment.id.take(8))
-        }?.forEach(File::delete)
+        cache.listFiles()
+            ?.filter { it.name.startsWith(attachment.id.take(8)) }
+            ?.forEach(File::delete)
     }
 
     fun addMessage(message: Message) {
@@ -521,8 +511,7 @@ object Store {
         val token = randomBytes(16).hex()
         val now = System.currentTimeMillis()
         invites.update { list ->
-            list.filterValues { now - it < INVITE_LIFETIME } +
-                (token to now)
+            list.filterValues { now - it < INVITE_LIFETIME } + (token to now)
         }
         save()
         return token
@@ -562,9 +551,6 @@ object Store {
     fun wipe(context: Context) {
         directory.listFiles()?.forEach { it.deleteRecursively() }
         cache.deleteRecursively()
-        context
-            .getSystemService(
-                android.app.ActivityManager::class.java
-            ).clearApplicationUserData()
+        context.getSystemService(ActivityManager::class.java).clearApplicationUserData()
     }
 }
