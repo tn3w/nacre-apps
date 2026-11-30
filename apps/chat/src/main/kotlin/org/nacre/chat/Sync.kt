@@ -2,6 +2,7 @@ package org.nacre.chat
 
 import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -58,6 +59,7 @@ object Sync {
     @Synchronized
     fun start(context: Context) {
         if (jobs.any { it.isActive }) return
+        if (demo(context)) return run { Store.online.value = true }
         val restored = File(context.filesDir, "restored")
         if (restored.delete()) {
             Store.groups.value.forEach {
@@ -560,4 +562,10 @@ object Sync {
         Store.saveContact(updated)
         unkey(contact.mailbox)
     }
+}
+
+private fun demo(context: Context): Boolean {
+    val debuggable =
+        context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    return debuggable && File(context.filesDir, "demo").exists()
 }

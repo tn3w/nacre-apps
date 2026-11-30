@@ -174,6 +174,9 @@ class MainActivity : ComponentActivity() {
                 screen.value = it
                 chat.value = null
             }
+            if (intent.getStringExtra("tab") == "Thread") {
+                chat.value = Store.messages.value.maxByOrNull { it.at }?.chat
+            }
         }
         if (own) intent.getStringExtra("chat")?.let { chat.value = it }
         when (intent.action) {

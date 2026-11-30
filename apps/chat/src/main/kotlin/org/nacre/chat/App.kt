@@ -1,9 +1,5 @@
 package org.nacre.chat
 
-import java.io.File
-import android.provider.Settings
-import android.os.PowerManager
-import android.net.Uri
 import android.app.Activity
 import android.app.Application
 import android.app.Notification
@@ -15,6 +11,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import java.io.File
 
 const val MESSAGES_CHANNEL = "messages"
 private const val CONNECTION_CHANNEL = "connection"

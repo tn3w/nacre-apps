@@ -184,6 +184,24 @@ Minimal, private system apps for a GrapheneOS-like Android ROM. No Google, no ne
 
 <br>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/chat/readme/badge-dark.png">
+    <img src="apps/chat/readme/badge-light.png" width="196" alt="Chat">
+  </picture>
+</p>
+
+<p align="center">End-to-end encrypted messenger without phone numbers: Signal Protocol with post-quantum keys and sealed sender, everything over Tor through private WebTunnel bridges, QR invites, groups, linked devices, voice and video messages, reactions, edits, disappearing messages, encrypted backups and Lockdown Mode.</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/chat/readme/screens-dark.png">
+    <img src="apps/chat/readme/screens-light.png" alt="Chat screens">
+  </picture>
+</p>
+
+<br>
+
 <p align="center"><b>Wallpapers</b></p>
 
 <p align="center">Liquid-chrome diffraction, contour and nacre wallpapers for light and dark mode in the icon sheen style, made by <code>scripts/wallpaper.py</code>.</p>

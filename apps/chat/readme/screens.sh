@@ -1,8 +1,8 @@
 storage=data
-screens=(Chats NewChat Connect Settings)
+screens=(Chats Thread Connect Settings)
 settle=3
 
 stage() {
-    adb shell am start -W -n "$package/.MainActivity" >/dev/null
-    sleep 5
+    adb shell am broadcast -n "$package/.Demo" >/dev/null
+    sleep 3
 }
