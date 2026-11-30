@@ -44,7 +44,6 @@ import org.signal.libsignal.protocol.state.SignedPreKeyRecord
 private const val ONE_TIME_KEYS = 50
 private const val ROTATION = 2 * 86_400_000L
 private const val RETENTION = 30 * 86_400_000L
-private const val DEVICE = 1
 
 fun ByteArray.base64(): String = Base64.getEncoder().encodeToString(this)
 
@@ -74,18 +73,31 @@ fun uuidOf(mailbox: String): UUID {
 
 fun mailboxOf(uuid: String) = uuid.replace("-", "").lowercase()
 
-fun address(mailbox: String) = SignalProtocolAddress(uuidOf(mailbox).toString(), DEVICE)
+fun address(mailbox: String, device: Int = 1) =
+    SignalProtocolAddress(uuidOf(mailbox).toString(), device)
 
 class Account private constructor(
     private val directory: File,
     private val pair: IdentityKeyPair,
     private val registration: Int,
-    val secret: ByteArray,
     private val state: JSONObject
 ) : SignalProtocolStore {
-    val mailbox = sha256(secret).copyOf(16).hex()
+    private val secret = state.optString("secret").ifEmpty { null }?.unbase64()
+    private val password = state.optString("password").ifEmpty { null }?.unbase64()
+    val mailbox: String =
+        secret?.let { sha256(it).copyOf(16).hex() } ?: state.getString("mailbox")
+    val device = state.optInt("device", 1)
+    val primary = password == null
     val identityKey: IdentityKey = pair.publicKey
-    private val local = address(mailbox)
+    private val local = address(mailbox, device)
+    val authorization get() = password?.let { "$mailbox:$device:${it.hex()}" }
+        ?: secret?.hex().orEmpty()
+    var linked: Boolean
+        get() = state.optBoolean("linked")
+        set(value) {
+            state.put("linked", value)
+            saveState()
+        }
     private var certificate: SenderCertificate? = null
 
     private fun file(kind: String, name: String) = File(directory, "$kind/$name")
@@ -100,6 +112,8 @@ class Account private constructor(
     private fun ids(kind: String) = names(kind).mapNotNull { it.toIntOrNull() }
 
     private fun SignalProtocolAddress.key() = "$name.$deviceId"
+
+    private fun SignalProtocolAddress.account() = "$name.1"
 
     @Synchronized
     private fun saveState() =
@@ -116,7 +130,7 @@ class Account private constructor(
         key: IdentityKey
     ): IdentityChange {
         val previous = getIdentity(address)
-        write("identities", address.key(), key.serialize())
+        write("identities", address.account(), key.serialize())
         val replaced = previous != null && previous != key
         if (replaced) return IdentityChange.REPLACED_EXISTING
         return IdentityChange.NEW_OR_UNCHANGED
@@ -129,10 +143,10 @@ class Account private constructor(
     ) = direction == Direction.RECEIVING || approved(address) == key
 
     private fun approved(address: SignalProtocolAddress) =
-        read("approved", address.key())?.let(::IdentityKey)
+        read("approved", address.account())?.let(::IdentityKey)
 
     override fun getIdentity(address: SignalProtocolAddress) =
-        read("identities", address.key())?.let(::IdentityKey)
+        read("identities", address.account())?.let(::IdentityKey)
 
     override fun loadPreKey(id: Int) = read("prekeys", "$id")?.let(::PreKeyRecord)
         ?: throw InvalidKeyIdException("prekey $id")
@@ -195,7 +209,7 @@ class Account private constructor(
     override fun getSubDeviceSessions(name: String) = names("sessions")
         .filter { it.startsWith("$name.") }
         .mapNotNull { it.substringAfterLast(".").toIntOrNull() }
-        .filter { it != DEVICE }
+        .filter { it != 1 }
 
     override fun storeSession(address: SignalProtocolAddress, record: SessionRecord) =
         write("sessions", address.key(), record.serialize())
@@ -268,7 +282,39 @@ class Account private constructor(
     @Synchronized
     fun resetSession(mailbox: String) = deleteAllSessions(address(mailbox).name)
 
-    fun hasSession(mailbox: String) = containsSession(address(mailbox))
+    fun devices(mailbox: String): List<Int> {
+        val name = uuidOf(mailbox).toString()
+        return names("sessions")
+            .filter { it.substringBeforeLast(".") == name }
+            .mapNotNull { it.substringAfterLast(".").toIntOrNull() }
+            .filter { containsSession(address(mailbox, it)) }
+            .filter { mailbox != this.mailbox || it != device }
+            .sorted()
+    }
+
+    fun registration(mailbox: String, device: Int) =
+        loadSession(address(mailbox, device))?.remoteRegistrationId ?: 0
+
+    @Synchronized
+    fun dropDevice(mailbox: String, device: Int) = deleteSession(address(mailbox, device))
+
+    fun deviceName(device: Int): String? =
+        state.optJSONObject("names")?.optString("$device")?.ifEmpty { null }
+
+    @Synchronized
+    fun nameDevice(device: Int, name: String) {
+        state.put(
+            "names",
+            (state.optJSONObject("names") ?: JSONObject()).put("$device", name)
+        )
+        saveState()
+    }
+
+    fun linkPayload(device: Int, password: ByteArray): JSONObject = JSONObject()
+        .put("identity", pair.serialize().base64())
+        .put("mailbox", mailbox)
+        .put("device", device)
+        .put("password", password.base64())
 
     fun needsKeys(remaining: Int?): Boolean {
         val age = System.currentTimeMillis() - state.optLong("rotated")
@@ -364,9 +410,10 @@ class Account private constructor(
         val kyberKey = kyber?.getString("key") ?: bundle.getString("kyberPreKey")
         val kyberSignature =
             kyber?.getString("signature") ?: bundle.getString("kyberPreKeySignature")
+        val device = fetched.optInt("deviceId", 1)
         val preKeyBundle = PreKeyBundle(
             bundle.getInt("registrationId"),
-            DEVICE,
+            device,
             preKey?.getInt("id") ?: PreKeyBundle.NULL_PRE_KEY_ID,
             preKey?.let { ECPublicKey(it.getString("key").unbase64()) },
             bundle.getInt("signedPreKeyId"),
@@ -377,7 +424,7 @@ class Account private constructor(
             KEMPublicKey(kyberKey.unbase64()),
             kyberSignature.unbase64()
         )
-        SessionBuilder(this, address(mailbox), local).process(preKeyBundle)
+        SessionBuilder(this, address(mailbox, device), local).process(preKeyBundle)
     }
 
     fun certificateExpiring(): Boolean {
@@ -397,7 +444,9 @@ class Account private constructor(
         val candidate = SenderCertificate(bytes)
         validator(root).validate(candidate, System.currentTimeMillis())
         require(
-            candidate.key == identityKey.publicKey && candidate.senderUuid == local.name
+            candidate.key == identityKey.publicKey &&
+                candidate.senderUuid == local.name &&
+                candidate.senderDeviceId == device
         )
         write("certificate", "sender", bytes)
         certificate = candidate
@@ -411,33 +460,33 @@ class Account private constructor(
         ?: error("No sender certificate yet")
 
     private fun cipher(store: SignalProtocolStore = this) =
-        SealedSessionCipher(store, uuidOf(mailbox), null, DEVICE)
+        SealedSessionCipher(store, uuidOf(mailbox), null, device)
 
     @Synchronized
-    fun seal(mailbox: String, plain: ByteArray): ByteArray =
-        cipher().encrypt(address(mailbox), sender(), plain)
+    fun seal(mailbox: String, device: Int, plain: ByteArray): ByteArray =
+        cipher().encrypt(address(mailbox, device), sender(), plain)
 
     @Synchronized
     fun senderKeyFor(distributionId: UUID): ByteArray =
         GroupSessionBuilder(this).create(local, distributionId).serialize()
 
     @Synchronized
-    fun acceptSenderKey(mailbox: String, distribution: ByteArray) {
+    fun acceptSenderKey(mailbox: String, device: Int, distribution: ByteArray) {
         val message = SenderKeyDistributionMessage(distribution)
-        GroupSessionBuilder(this).process(address(mailbox), message)
+        GroupSessionBuilder(this).process(address(mailbox, device), message)
     }
 
     @Synchronized
     fun sealGroup(
         distributionId: UUID,
         groupId: ByteArray,
-        members: List<String>,
+        recipients: List<SignalProtocolAddress>,
         plain: ByteArray
     ): ByteArray {
         val message = GroupCipher(this, local).encrypt(distributionId, plain)
         val content =
             UnidentifiedSenderMessageContent(message, sender(), 0, Optional.of(groupId))
-        return cipher().multiRecipientEncrypt(members.map(::address), content)
+        return cipher().multiRecipientEncrypt(recipients, content)
     }
 
     @Synchronized
@@ -460,11 +509,13 @@ class Account private constructor(
     }
 
     private fun migrate() {
-        if (File(directory, "approved").exists()) return
-        names("identities").forEach { name ->
-            read("identities", name)?.let { write("approved", name, it) }
+        if (!File(directory, "approved").exists()) {
+            names("identities").forEach { name ->
+                read("identities", name)?.let { write("approved", name, it) }
+            }
+            File(directory, "approved").mkdirs()
         }
-        File(directory, "approved").mkdirs()
+        if (identity(mailbox) == null) approve(mailbox, identityKey, false)
     }
 
     private fun uuidBytes(mailbox: String) =
@@ -497,9 +548,27 @@ class Account private constructor(
                 directory,
                 IdentityKeyPair(state.getString("identity").unbase64()),
                 state.getInt("registration"),
-                state.getString("secret").unbase64(),
                 state
             ).also { if (saved == null) it.saveState() }.also(Account::migrate)
+        }
+
+        fun link(directory: File, payload: JSONObject): Account {
+            directory.deleteRecursively()
+            val state = JSONObject()
+                .put("identity", payload.getString("identity"))
+                .put("registration", SecureRandom().nextInt(16_380) + 1)
+                .put(
+                    "mailbox",
+                    payload.getString("mailbox").also {
+                        require(isMailbox(it))
+                    }
+                )
+                .put("device", payload.getInt("device").also { require(it in 2..127) })
+                .put("password", payload.getString("password"))
+                .put("nextId", 1)
+                .put("linked", true)
+            Vault.write(File(directory, "account"), state.toString().toByteArray())
+            return load(directory)
         }
     }
 }

@@ -87,7 +87,7 @@ private class QrAnalyzer(private val found: (String) -> Unit) : ImageAnalysis.An
         runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text }
             .also { reader.reset() }
             .getOrNull()
-            ?.takeIf { text -> text.startsWith("nacre-chat:") }
+            ?.takeIf { text -> text.startsWith("nacre-") }
             ?.let(found)
         Unit
     }

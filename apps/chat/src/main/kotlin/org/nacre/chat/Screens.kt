@@ -707,6 +707,7 @@ enum class Page(val title: String, val icon: Int, val summary: String) {
     Notifications("Notifications", R.drawable.ic_mute, "Content, sound, in-chat sounds"),
     Privacy("Privacy", R.drawable.ic_lock, "Receipts, disappearing messages, blocked"),
     Security("Security", R.drawable.ic_key, "Screen lock, screen security, panic wipe"),
+    Devices("Linked devices", R.drawable.ic_devices, "Link, list and unlink devices"),
     Backup("Backup", R.drawable.ic_archive, "Encrypted backup file, restore"),
     Storage("Data and storage", R.drawable.ic_archive, "Storage usage, media"),
     Connection("Connection", R.drawable.ic_settings, "Bridges, server, cover traffic"),
@@ -814,7 +815,7 @@ fun Note(text: String) {
 }
 
 @Composable
-private fun Confirm(
+fun Confirm(
     title: String,
     text: String,
     action: String,
@@ -888,6 +889,7 @@ private fun SettingsPage(
         Page.Notifications -> NotificationSettings(settings, activity)
         Page.Privacy -> PrivacySettings(settings) { navigate(Page.Blocked) }
         Page.Security -> SecuritySettings(settings, activity)
+        Page.Devices -> DevicesSettings(activity)
         Page.Backup -> BackupSettings(activity)
         Page.Storage -> StorageSettings(settings)
         Page.Connection -> ConnectionSettings(settings, activity)

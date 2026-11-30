@@ -33,10 +33,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -157,7 +159,10 @@ class MainActivity : ComponentActivity() {
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         val own = intent.getStringExtra(TOKEN) == launchToken(this)
         if (own || debuggable) {
-            Screen.named(intent.getStringExtra("tab"))?.let { screen.value = it }
+            Screen.named(intent.getStringExtra("tab"))?.let {
+                screen.value = it
+                chat.value = null
+            }
         }
         if (own) intent.getStringExtra("chat")?.let { chat.value = it }
         when (intent.action) {
@@ -217,6 +222,7 @@ class MainActivity : ComponentActivity() {
                 open(it)
             }
         }
+        if (Store.unlinked.collectAsState().value) Unlinked()
         if (chat.value != null) BackHandler { chat.value = null }
         if (screen.value != Screen.Chats) BackHandler(onBack = home)
         AnimatedContent(
@@ -240,6 +246,20 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    @Composable
+    private fun Unlinked() = AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Device unlinked") },
+        text = {
+            Text(
+                "Your primary device unlinked this one. It can no longer send or receive."
+            )
+        },
+        confirmButton = {
+            TextButton({ Store.wipe(this) }) { Text("Erase data") }
+        }
+    )
 
     private fun share(item: Shared, chat: String) {
         when (item) {

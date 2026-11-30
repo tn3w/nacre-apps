@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.util.Base64
 import android.webkit.MimeTypeMap
 import java.io.File
@@ -34,14 +35,19 @@ import org.signal.libsignal.metadata.ProtocolDuplicateMessageException
 import org.signal.libsignal.metadata.ProtocolException
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.UntrustedIdentityException
+import org.signal.libsignal.protocol.ecc.ECKeyPair
+import org.signal.libsignal.protocol.ecc.ECPublicKey
 
 const val MESSAGES_CHANNEL = "messages"
 private const val CONNECTION_CHANNEL = "connection"
 private const val MIN_BUCKET = 4096
 private const val RETRY = 400L
-private const val MAX_ATTEMPTS = 5
+private const val GIVE_UP = 86_400_000L
+private const val HISTORY_BATCH = 400_000
 private const val REPUBLISH = 3_600_000L
 private val TIMERS = setOf(0, 300, 3600, 86_400, 604_800)
+private val SYNCED = setOf("text", "reaction", "edit", "delete", "timer", "leave")
+private const val LINK_INFO = "nacre-chat-link"
 const val MAX_ATTACHMENT = 896 shl 10
 
 class ChatApplication : Application() {
@@ -104,6 +110,13 @@ data class Invite(
     val server: Server = Server.DEFAULT
 )
 
+class LinkRequest(
+    val token: String,
+    val key: ECPublicKey,
+    val name: String,
+    val server: Server
+)
+
 object Sync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -116,6 +129,7 @@ object Sync {
     lateinit var context: Context
     private val outbox get() = File(context.filesDir, "outbox")
     private val published get() = File(context.filesDir, "published")
+    private val requested get() = File(context.filesDir, "requested")
 
     @Volatile
     var foreground = false
@@ -134,22 +148,26 @@ object Sync {
         if (jobs.any { it.isActive }) return
         Tor.start(context)
         jobs = listOf(
-            loop({ RETRY }) {
+            loop({ RETRY }, reports = true) {
                 receiveAll()
                 Store.online.value = true
             },
             loop({ withTimeoutOrNull(pause()) { wake.receive() } }) {
-                maintain()
+                runCatching(::maintain)
                 sendQueued()
             },
-            loop({ delay(pause()) }, ::cover)
+            loop({ delay(pause()) }, step = ::cover)
         )
     }
 
-    private fun loop(rest: suspend () -> Any?, step: () -> Unit) = scope.launch {
+    private fun loop(
+        rest: suspend () -> Any?,
+        reports: Boolean = false,
+        step: () -> Unit
+    ) = scope.launch {
         while (isActive) {
             val result = runCatching { if (Tor.ready) step() }
-            if (result.isFailure) Store.online.value = false
+            if (reports && result.isFailure) Store.online.value = false
             if (Tor.ready && result.isSuccess) rest() else delay(RETRY)
         }
     }
@@ -179,6 +197,9 @@ object Sync {
         Api.publishKeys(Store.account, Store.account.freshKeys())
         published.writeText("")
         serverKeys = null
+        if (Store.account.primary || requested.exists()) return
+        syncOwn(JSONObject().put("kind", "request"))
+        requested.writeText("")
     }
 
     private fun pad(payload: ByteArray): ByteArray {
@@ -209,20 +230,59 @@ object Sync {
         return json to bytes
     }
 
-    private fun ensureSession(mailbox: String) {
-        val account = Store.account
-        if (account.hasSession(mailbox)) return
-        checkNotNull(account.identity(mailbox)) { "No pinned identity" }
+    private fun ownDevice(mailbox: String) =
+        Store.account.device.takeIf { mailbox == Store.account.mailbox }
+
+    private fun startSessions(mailbox: String, wanted: List<Int>? = null) {
         val keys = Api.fetchKeys(serverOf(mailbox), mailbox) ?: throw ServerError(404)
-        account.startSession(mailbox, keys)
+        val devices = keys.optJSONArray("devices")?.objects() ?: listOf(keys)
+        devices
+            .filter { wanted == null || it.optInt("deviceId", 1) in wanted }
+            .filter { it.optInt("deviceId", 1) != ownDevice(mailbox) }
+            .forEach { Store.account.startSession(mailbox, it) }
+    }
+
+    private fun ensureSessions(mailbox: String) {
+        val account = Store.account
+        if (account.devices(mailbox).isNotEmpty()) return
+        checkNotNull(account.identity(mailbox)) { "No pinned identity" }
+        startSessions(mailbox)
+    }
+
+    private fun seal(mailbox: String, padded: ByteArray): List<Sealed> {
+        val account = Store.account
+        val sealed = account.devices(mailbox).map { device ->
+            val registration = account.registration(mailbox, device)
+            Sealed(device, registration, account.seal(mailbox, device, padded))
+        }
+        sealed.firstOrNull()?.let { sealOverhead = it.body.size - padded.size }
+        val own = ownDevice(mailbox) ?: return sealed
+        return sealed + Sealed(own, account.localRegistrationId, ByteArray(0))
+    }
+
+    private fun refresh(mailbox: String, devices: JSONObject) {
+        val stale = devices.optJSONArray("stale")?.ints().orEmpty()
+        val extra = devices.optJSONArray("extra")?.ints().orEmpty()
+        (stale + extra).forEach { Store.account.dropDevice(mailbox, it) }
+        val wanted = stale + devices.optJSONArray("missing")?.ints().orEmpty()
+        if (wanted.isNotEmpty()) startSessions(mailbox, wanted)
+        unkey(mailbox)
     }
 
     private fun deliver(mailbox: String, payload: ByteArray) {
-        ensureSession(mailbox)
         val padded = pad(payload)
-        val sealed = Store.account.seal(mailbox, padded)
-        sealOverhead = sealed.size - padded.size
-        if (!Api.deliver(serverOf(mailbox), mailbox, sealed)) throw ServerError(404)
+        repeat(3) {
+            ensureSessions(mailbox)
+            val sealed = seal(mailbox, padded)
+            if (sealed.all { it.body.isEmpty() }) return
+            val reply = Api.deliver(serverOf(mailbox), mailbox, sealed)
+            when (reply.code) {
+                204 -> return
+                404 -> throw ServerError(404)
+                else -> refresh(mailbox, JSONObject(String(reply.body)))
+            }
+        }
+        throw ServerError(409)
     }
 
     private fun distributeSenderKey(group: Group, members: List<String>): Group {
@@ -245,13 +305,16 @@ object Sync {
                 Store.account.mailbox
         }
         if (members.isEmpty()) return
-        members.forEach(::ensureSession)
+        members.forEach(::ensureSessions)
         val group = distributeSenderKey(stored, members)
         members.groupBy(::serverOf).forEach { (server, recipients) ->
+            val addresses = recipients.flatMap { member ->
+                Store.account.devices(member).map { address(member, it) }
+            }
             val sealed = Store.account.sealGroup(
                 UUID.fromString(group.distribution),
                 groupIdBytes(group.id),
-                recipients,
+                addresses,
                 pad(payload)
             )
             Api.deliverMany(server, sealed, recipients.size)
@@ -259,7 +322,10 @@ object Sync {
         }
     }
 
-    private fun serverOf(mailbox: String) = Store.peer(mailbox)?.server ?: Server.DEFAULT
+    private fun serverOf(mailbox: String) = when (mailbox) {
+        Store.account.mailbox -> Store.settings.value.server
+        else -> Store.peer(mailbox)?.server ?: Server.DEFAULT
+    }
 
     private fun roots(): List<String> {
         val own = Store.settings.value.server.root
@@ -322,32 +388,24 @@ object Sync {
             untrusted.untrustedIdentity?.let { keyChanged(mailbox, it) }
             return fail(file, chat, messageId)
         } catch (error: ServerError) {
-            if (error.code == 404) return fail(file, chat, messageId)
-            return retry(file, header, payload, chat, messageId)
+            return retry(file, chat, messageId)
         } catch (error: IOException) {
             throw error
         } catch (error: Exception) {
-            return retry(file, header, payload, chat, messageId)
+            return retry(file, chat, messageId)
         }
 
         file.delete()
+        Store.online.value = true
         if (messageId.isEmpty()) return
         Store.changeMessage(chat, messageId) {
             if (it.status == Status.Queued) it.copy(status = Status.Sent) else it
         }
     }
 
-    private fun retry(
-        file: File,
-        header: JSONObject,
-        payload: ByteArray,
-        chat: String,
-        messageId: String
-    ) {
-        val attempts = header.optInt("attempts") + 1
-        if (attempts >= MAX_ATTEMPTS) return fail(file, chat, messageId)
-        val line = header.put("attempts", attempts).toString().toByteArray()
-        Vault.write(file, line + '\n'.code.toByte() + payload)
+    private fun retry(file: File, chat: String, messageId: String) {
+        val queued = file.name.take(20).toLongOrNull() ?: 0
+        if (System.currentTimeMillis() - queued > GIVE_UP) fail(file, chat, messageId)
     }
 
     private fun fail(file: File, chat: String, messageId: String) {
@@ -372,6 +430,8 @@ object Sync {
                 if (Store.online.value) 25 else 0
             )
             acknowledged = null
+            Store.online.value = true
+            if (reply.code == 401 && !account.primary) return unlinked()
             if (reply.code == 404) return publishKeys()
             val counts = listOf("pre-keys", "kyber-keys")
                 .mapNotNull { reply.headers[it]?.toIntOrNull() }
@@ -381,6 +441,11 @@ object Sync {
             runCatching { handle(reply.body) }
             acknowledged = id
         }
+    }
+
+    private fun unlinked() {
+        Store.unlinked.value = true
+        stop()
     }
 
     private fun handle(sealed: ByteArray) {
@@ -394,11 +459,118 @@ object Sync {
         }
         val sender = mailboxOf(result.senderUuid)
         val (json, bytes) = decode(unpad(result.paddedMessage))
+        if (sender == account.mailbox) return synced(json, bytes)
         if (sender in Store.settings.value.blocked) return
         if (!known(sender)) return stranger(sender, json)
         account.seenIdentity(sender)?.let { keyChanged(sender, it) }
         val groupId = result.groupId.orElse(null)?.hex()
-        dispatch(sender, json, bytes, groupId)
+        dispatch(sender, result.deviceId, json, bytes, groupId)
+    }
+
+    private fun synced(json: JSONObject, bytes: ByteArray) {
+        if (!Store.account.linked) Store.account.linked = true
+        when (json.optString("kind")) {
+            "sent" -> sent(json.getString("chat"), json.getJSONObject("inner"), bytes)
+
+            "contact" -> learnContact(Contact.fromJson(json.getJSONObject("contact")))
+
+            "group" -> learnGroup(Group.fromJson(json.getJSONObject("group")))
+
+            "history" -> history(json.getJSONArray("messages"))
+
+            "request" -> if (Store.account.primary) sendHistory()
+
+            "file" -> json.optString("id").takeIf(::isUuid)
+                ?.let { Store.saveAttachment(it, bytes) }
+        }
+    }
+
+    private fun learnContact(contact: Contact) {
+        if (Store.contact(contact.mailbox) != null) return
+        Store.account.pin(contact.mailbox, contact.identityKey)
+        Store.saveContact(contact)
+    }
+
+    private fun learnGroup(group: Group) {
+        val me = Store.account.mailbox
+        group.members.filter { it.mailbox != me }
+            .forEach { Store.account.pin(it.mailbox, it.identityKey, introduced = true) }
+        val local = Store.group(group.key)
+        val members = group.members.map { it.mailbox }.toSet()
+        if (local == null || local.members.map { it.mailbox }.toSet() != members) {
+            return Store.saveGroup(rotated(group))
+        }
+        Store.saveGroup(
+            group.copy(distribution = local.distribution, keyed = local.keyed)
+        )
+    }
+
+    private fun sent(chat: String, json: JSONObject, bytes: ByteArray) {
+        if (Store.contact(chat) == null && Store.group(chat) == null) return
+        val target = json.optString("target")
+        val own = Store.message(chat, target)?.takeIf { it.mine }
+        when (json.optString("kind")) {
+            "text" -> textMessage(chat, "", json, bytes, Status.Sent)
+
+            "reaction" -> Store.message(chat, target)?.let {
+                react(chat, it, Store.account.mailbox, json)
+            }
+
+            "edit" -> own?.let {
+                val text = json.optString("text").take(20_000)
+                Store.changeMessage(chat, target) { it.copy(text = text, edited = true) }
+            }
+
+            "delete" -> own?.let(Store::deleteMessage)
+
+            "timer" -> json.optInt("seconds").takeIf { it in TIMERS }?.let { seconds ->
+                Store.settings { it.copy(timers = it.timers + (chat to seconds)) }
+            }
+
+            "leave" -> Store.deleteChat(chat)
+        }
+    }
+
+    private fun isUuid(text: String) = runCatching { UUID.fromString(text) }.isSuccess &&
+        text.length == 36
+
+    private fun history(messages: JSONArray) {
+        val chats =
+            Store.contacts.value.map { it.mailbox } + Store.groups.value.map { it.key }
+        val restored = (0 until messages.length())
+            .mapNotNull {
+                runCatching { Message.fromJson(messages.getJSONObject(it)) }.getOrNull()
+            }
+            .filter { it.chat in chats }
+        Store.restoreMessages(restored)
+    }
+
+    private fun sendHistory() {
+        var batch = JSONArray()
+        var size = 0
+        fun flush() {
+            if (batch.length() == 0) return
+            syncOwn(JSONObject().put("kind", "history").put("messages", batch))
+            batch = JSONArray()
+            size = 0
+        }
+        Store.messages.value.sortedBy { it.at }.forEach { message ->
+            val json = message.toJson()
+            val length = json.toString().length
+            if (size + length > HISTORY_BATCH) flush()
+            batch.put(json)
+            size += length
+        }
+        flush()
+        Store.messages.value.mapNotNull { it.attachment }.forEach { attachment ->
+            val bytes = Store.attachment(attachment.id) ?: return@forEach
+            syncOwn(JSONObject().put("kind", "file").put("id", attachment.id), bytes)
+        }
+    }
+
+    private fun syncOwn(json: JSONObject, bytes: ByteArray = ByteArray(0)) {
+        if (!Store.account.linked) return
+        write(JSONObject().put("to", Store.account.mailbox), encode(json, bytes))
     }
 
     private fun known(mailbox: String) = Store.contact(mailbox) != null ||
@@ -413,9 +585,10 @@ object Sync {
         account.pin(sender, identity)
         val name = clean(json.optString("name"))
         val server = Server.parse(json.optString("server")) ?: Server.DEFAULT
-        Store.saveContact(
+        val contact =
             Contact(sender, identity.serialize().base64(), name, server = server)
-        )
+        Store.saveContact(contact)
+        syncOwn(JSONObject().put("kind", "contact").put("contact", contact.toJson()))
         notify(sender)
     }
 
@@ -447,6 +620,7 @@ object Sync {
 
     private fun dispatch(
         sender: String,
+        device: Int,
         json: JSONObject,
         bytes: ByteArray,
         groupId: String?
@@ -481,7 +655,8 @@ object Sync {
             }
 
             "senderkey" -> if (groupId == null && chat.startsWith("g:")) {
-                Store.account.acceptSenderKey(sender, json.getString("key").unbase64())
+                val key = json.getString("key").unbase64()
+                Store.account.acceptSenderKey(sender, device, key)
                 rename(sender, json)
             }
 
@@ -556,14 +731,15 @@ object Sync {
         return if (unsafe) "application/octet-stream" else mime
     }
 
-    private fun receiveText(
-        sender: String,
+    private fun textMessage(
         chat: String,
+        from: String,
         json: JSONObject,
-        bytes: ByteArray
-    ) {
-        val id = json.optString("id").takeIf { it.length in 1..64 } ?: return
-        if (Store.message(chat, id) != null) return
+        bytes: ByteArray,
+        status: Status
+    ): Message? {
+        val id = json.optString("id").takeIf { it.length in 1..64 } ?: return null
+        if (Store.message(chat, id) != null) return null
         val now = System.currentTimeMillis()
         val attachment = json.optJSONObject("attachment")?.takeIf {
             bytes.isNotEmpty()
@@ -580,29 +756,32 @@ object Sync {
         }
         attachment?.let { Store.saveAttachment(it.id, bytes) }
         val timer = json.optInt("timer").takeIf { it in TIMERS } ?: 0
-        Store.addMessage(
-            Message(
-                id = id,
-                chat = chat,
-                from = sender,
-                text = json.optString("text").take(20_000),
-                at = now,
-                status = Status.Received,
-                reply = json.optString("reply").ifEmpty { null },
-                forwarded = json.optBoolean("forwarded"),
-                attachment = attachment,
-                timer = timer,
-                expireAt = if (timer > 0) now + timer * 1000L else 0
-            )
+        val message = Message(
+            id = id,
+            chat = chat,
+            from = from,
+            text = json.optString("text").take(20_000),
+            at = now,
+            status = status,
+            reply = json.optString("reply").ifEmpty { null },
+            forwarded = json.optBoolean("forwarded"),
+            attachment = attachment,
+            timer = timer,
+            expireAt = if (timer > 0) now + timer * 1000L else 0
         )
+        return message.also(Store::addMessage)
+    }
+
+    private fun receiveText(
+        sender: String,
+        chat: String,
+        json: JSONObject,
+        bytes: ByteArray
+    ) {
+        val message = textMessage(chat, sender, json, bytes, Status.Received) ?: return
         Store.typing.update { it - chat }
         if (Store.settings.value.deliveryReceipts) {
-            receipt(
-                sender,
-                chat,
-                listOf(id),
-                "delivered"
-            )
+            receipt(sender, chat, listOf(message.id), "delivered")
         }
         if (Store.visible.value != chat || !foreground) return notify(chat)
         markRead(chat)
@@ -728,6 +907,10 @@ object Sync {
         val payload = encode(json, bytes)
         val kind = json.optString("kind")
         val tag = if (kind == "typing" || kind == "text") "-$kind-$chat" else ""
+        if (kind in SYNCED) {
+            val transcript = JSONObject().put("kind", "sent").put("chat", chat)
+            syncOwn(transcript.put("inner", json), bytes)
+        }
         if (group != null) return write(header.put("group", group.id), payload, tag)
         Store.contact(chat)?.let { write(header.put("to", it.mailbox), payload, tag) }
     }
@@ -877,6 +1060,7 @@ object Sync {
         }
         Store.saveGroup(if (removed) rotated(group) else group)
         val me = Store.account.mailbox
+        syncOwn(JSONObject().put("kind", "group").put("group", group.toJson()))
         val json = JSONObject().put("kind", "group").put("state", group.wire())
         (group.members + previous).map { it.mailbox }.distinct()
             .filter { it != me }
@@ -956,6 +1140,7 @@ object Sync {
         Store.account.pin(invite.mailbox, IdentityKey(invite.identity.unbase64()))
         Store.saveContact(contact)
         launch {
+            syncOwn(JSONObject().put("kind", "contact").put("contact", contact.toJson()))
             val hello = JSONObject()
                 .put("kind", "hello")
                 .put("token", invite.token)
@@ -964,6 +1149,63 @@ object Sync {
             queueTo(invite.mailbox, hello)
         }
         return contact
+    }
+
+    fun linkCode(token: String, key: ECKeyPair): String {
+        val json = JSONObject()
+            .put("t", token)
+            .put("k", key.publicKey.serialize().base64())
+            .put("n", clean(Build.MODEL))
+        val server = Store.settings.value.server
+        if (server != Server.DEFAULT) json.put("s", server.link)
+        return "nacre-link:" +
+            Base64.encodeToString(json.toString().toByteArray(), linkFlags)
+    }
+
+    fun parseLink(text: String): LinkRequest? = runCatching {
+        val encoded = text.trim().removePrefix("nacre-link:")
+        require(encoded != text.trim())
+        val json = JSONObject(String(Base64.decode(encoded, linkFlags)))
+        LinkRequest(
+            json.getString("t").also { require(isMailbox(it)) },
+            ECPublicKey(json.getString("k").unbase64()),
+            clean(json.optString("n")).ifEmpty { "New device" },
+            Server.parse(json.optString("s")) ?: Server.DEFAULT
+        )
+    }.getOrNull()
+
+    fun link(request: LinkRequest) {
+        val account = Store.account
+        val password = randomBytes(32)
+        val device = Api.registerDevice(account, sha256(password).hex())
+        val settings = Store.settings.value
+        val payload = account.linkPayload(device, password)
+            .put("name", settings.name)
+            .put("server", settings.server.link)
+            .put("contacts", JSONArray(Store.contacts.value.map(Contact::toJson)))
+            .put("groups", JSONArray(Store.groups.value.map(Group::toJson)))
+        val aad = request.token.toByteArray()
+        val sealed = request.key.seal(payload.toString().toByteArray(), LINK_INFO, aad)
+        Api.provide(request.server, request.token, sealed)
+        account.nameDevice(device, request.name)
+        account.linked = true
+    }
+
+    fun unlink(device: Int) {
+        val account = Store.account
+        Api.unlink(account, device)
+        account.dropDevice(account.mailbox, device)
+        account.linked = Api.devices(account).size > 1
+    }
+
+    fun awaitLink(token: String, key: ECKeyPair): Boolean {
+        val body = Api.collect(Store.settings.value.server, token) ?: return false
+        val payload =
+            JSONObject(String(key.privateKey.open(body, LINK_INFO, token.toByteArray())))
+        stop()
+        if (published.exists()) runCatching { Api.close(Store.account) }
+        Store.link(payload)
+        return true
     }
 
     fun trustNewKey(contact: Contact) = launch {

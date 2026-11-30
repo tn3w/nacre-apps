@@ -331,6 +331,8 @@ fun JSONArray.strings() = List(length()) { getString(it) }
 
 fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 
+fun JSONArray.ints() = List(length()) { getInt(it) }
+
 private const val INVITE_LIFETIME = 7 * 86_400_000L
 
 object Store {
@@ -347,6 +349,7 @@ object Store {
     val typing = MutableStateFlow(emptyMap<String, Long>())
     val online = MutableStateFlow(false)
     val visible = MutableStateFlow<String?>(null)
+    val unlinked = MutableStateFlow(false)
 
     @Synchronized
     fun init(context: Context) {
@@ -375,6 +378,29 @@ object Store {
                 .put("settings", settings.value.toJson())
                 .put("invites", JSONObject(invites.value))
         Vault.write(File(directory, "store"), json.toString().toByteArray())
+    }
+
+    @Synchronized
+    fun link(payload: JSONObject) {
+        listOf("store", "outbox", "attachments", "published").forEach {
+            File(directory, it).deleteRecursively()
+        }
+        val linked = Account.link(File(directory, "signal"), payload)
+        val me = linked.mailbox
+        contacts.value = payload.getJSONArray("contacts").objects().map(Contact::fromJson)
+        groups.value = payload.getJSONArray("groups").objects()
+            .map { Group.fromJson(it).copy(keyed = emptySet()) }
+        contacts.value.forEach { linked.pin(it.mailbox, it.identityKey) }
+        groups.value.flatMap { it.members }.filter { it.mailbox != me }
+            .forEach { linked.pin(it.mailbox, it.identityKey, introduced = true) }
+        messages.value = emptyList()
+        invites.value = emptyMap()
+        settings.value = Settings(
+            name = clean(payload.optString("name")),
+            server = Server.parse(payload.optString("server")) ?: Server.DEFAULT
+        )
+        account = linked
+        save()
     }
 
     fun settings(change: (Settings) -> Settings) {
@@ -445,6 +471,14 @@ object Store {
     fun addMessage(message: Message) {
         messages.update { list ->
             list.filterNot { it.chat == message.chat && it.id == message.id } + message
+        }
+        save()
+    }
+
+    fun restoreMessages(restored: List<Message>) {
+        messages.update { list ->
+            val known = list.map { it.chat to it.id }.toSet()
+            list + restored.filter { it.chat to it.id !in known }
         }
         save()
     }
