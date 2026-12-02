@@ -7,7 +7,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 WIDTH, HEIGHT = 1224, 2720
-INK = 0.25
+RISE = 0.07
+INK = 0.25 - RISE
 TONES = {"dark": (0, 1), "light": (1, 0)}
 
 
@@ -119,7 +120,7 @@ def phone(scale):
 
 def place(layer):
     full = np.zeros((HEIGHT, WIDTH))
-    top = (HEIGHT - layer.shape[0]) // 2
+    top = (HEIGHT - layer.shape[0]) // 2 - round(RISE * HEIGHT)
     left = (WIDTH - layer.shape[1]) // 2
     full[top:top + layer.shape[0], left:left + layer.shape[1]] = layer
     return full
