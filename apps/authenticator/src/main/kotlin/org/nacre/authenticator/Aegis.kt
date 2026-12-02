@@ -13,6 +13,9 @@ import org.json.JSONObject
 
 class WrongPasswordException : Exception("Wrong password")
 
+private const val MAX_SLOTS = 4
+private const val MAX_SCRYPT_BLOCKS = 1 shl 20
+
 object Aegis {
     fun isEncrypted(json: String) =
         JSONObject(json).getJSONObject("header").optJSONArray("slots") != null
@@ -33,16 +36,15 @@ object Aegis {
     private fun unlock(slots: JSONArray, password: String): ByteArray {
         val passwordSlots = List(slots.length()) { slots.getJSONObject(it) }
             .filter { it.getInt("type") == 1 }
+            .take(MAX_SLOTS)
 
         for (slot in passwordSlots) {
-            val key = scrypt(
-                password.toByteArray(),
-                slot.getString("salt").hexToByteArray(),
-                slot.getInt("n"),
-                slot.getInt("r"),
-                slot.getInt("p"),
-                32
-            )
+            val cost = slot.getInt("n")
+            val blockSize = slot.getInt("r")
+            val parallelism = slot.getInt("p")
+            checkScrypt(cost, blockSize, parallelism)
+            val salt = slot.getString("salt").hexToByteArray()
+            val key = scrypt(password.toByteArray(), salt, cost, blockSize, parallelism, 32)
             val sealed = slot.getString("key").hexToByteArray()
             try {
                 return decrypt(key, slot.getJSONObject("key_params"), sealed)
@@ -51,6 +53,12 @@ object Aegis {
             }
         }
         throw WrongPasswordException()
+    }
+
+    private fun checkScrypt(cost: Int, blockSize: Int, parallelism: Int) {
+        val powerOfTwo = cost > 1 && cost and (cost - 1) == 0
+        require(powerOfTwo && blockSize in 1..16 && parallelism in 1..4)
+        require(cost.toLong() * blockSize <= MAX_SCRYPT_BLOCKS)
     }
 
     private fun decrypt(key: ByteArray, params: JSONObject, body: ByteArray): ByteArray {

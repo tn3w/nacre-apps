@@ -279,8 +279,13 @@ private fun decode(image: ImageProxy): String? = image.use {
         ?.takeIf { text -> parseUri(text) != null }
 }
 
+private const val MAX_IMPORT_BYTES = 4 shl 20
+
 private fun read(context: Context, uri: Uri) = runCatching {
-    context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+    val bytes = context.contentResolver.openInputStream(uri)?.use {
+        it.readNBytes(MAX_IMPORT_BYTES + 1)
+    }
+    bytes?.takeIf { it.size <= MAX_IMPORT_BYTES }?.decodeToString()
 }.getOrNull()
 
 private fun clipboardText(context: Context) = context

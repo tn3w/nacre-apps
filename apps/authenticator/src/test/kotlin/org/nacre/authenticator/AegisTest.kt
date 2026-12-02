@@ -49,6 +49,14 @@ class AegisTest {
     }
 
     @Test
+    fun rejectsExcessiveScryptCost() {
+        val hostile = encrypted.replace("\"n\": 1024", "\"n\": 1073741824")
+        assertThrows(IllegalArgumentException::class.java) {
+            Aegis.parse(hostile, "hunter2")
+        }
+    }
+
+    @Test
     fun matchesRfc7914ScryptVector() {
         val key = scrypt("password".toByteArray(), "NaCl".toByteArray(), 1024, 8, 16, 64)
         val expected = "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e7737663" +
