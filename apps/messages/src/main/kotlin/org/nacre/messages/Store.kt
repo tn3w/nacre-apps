@@ -9,6 +9,7 @@ import android.os.Process
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
+import org.nacre.messages.contacts.ContactSettings
 
 private const val DRAFT_LIMIT = 4000
 
@@ -17,6 +18,7 @@ class MessagesApplication : Application() {
         super.onCreate()
         if (Process.isIsolated()) return
         Store.init(this)
+        ContactSettings.init(this)
         val channel =
             NotificationChannel(
                 MESSAGES_CHANNEL,

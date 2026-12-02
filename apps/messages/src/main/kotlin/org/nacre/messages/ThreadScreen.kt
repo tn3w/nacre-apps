@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.nacre.messages.contacts.ContactsActivity
 import java.io.ByteArrayOutputStream
 import java.net.IDN
 import java.text.DateFormat
@@ -236,9 +237,11 @@ private fun Context.emptyConversation(thread: Long): Conversation? {
 
 private fun Context.showContact(person: Person) {
     val contact = person.contact
-    if (contact != null) return open(Intent(Intent.ACTION_VIEW, contact))
+    val contacts = ContactsActivity::class.java
+    if (contact != null) return open(Intent(Intent.ACTION_VIEW, contact, this, contacts))
     val intent =
         Intent(Intent.ACTION_INSERT_OR_EDIT)
+            .setClass(this, contacts)
             .setType(ContactsContract.Contacts.CONTENT_ITEM_TYPE)
             .putExtra(
                 if (person.address.isPhoneNumber()) {

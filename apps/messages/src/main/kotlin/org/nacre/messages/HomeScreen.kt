@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.nacre.messages.contacts.ContactsActivity
 
 @Composable
 fun HomeScreen(
@@ -63,6 +64,7 @@ fun HomeScreen(
     navigation: Navigation,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val pinned by Store.pinned.collectAsState()
     val archive by Store.archived.collectAsState()
     val all by rememberQuery<List<Conversation>?>(null) { conversations() }
@@ -86,6 +88,9 @@ fun HomeScreen(
                 Header("Archived", onBack)
             } else {
                 Header("Messages", null) {
+                    IconButton(onClick = {
+                        context.open(Intent(context, ContactsActivity::class.java))
+                    }) { Icon(painterResource(R.drawable.ic_person), "Contacts") }
                     IconButton(onClick = { navigation.push(Screen.Search) }) {
                         Icon(painterResource(R.drawable.ic_search), "Search")
                     }
