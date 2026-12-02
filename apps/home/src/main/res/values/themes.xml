@@ -1,0 +1,6 @@
+<resources>
+  <style name="Theme.Home" parent="android:Theme.DeviceDefault.NoActionBar">
+    <item name="android:windowShowWallpaper">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+  </style>
+</resources>
