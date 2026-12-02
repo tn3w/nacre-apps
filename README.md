@@ -225,4 +225,3 @@ Minimal, private system apps for a GrapheneOS-like Android ROM. No Google, no ne
     </picture>
   </a>
 </p>
-
