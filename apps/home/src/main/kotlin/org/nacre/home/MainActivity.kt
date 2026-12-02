@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,6 +53,9 @@ private val CHROME_ICONS = mapOf(
     "ch.protonmail.android" to R.drawable.icon_protonmail,
     "ch.protonvpn.android.reproducible" to R.drawable.icon_protonvpn,
     "com.android.settings" to R.drawable.icon_settings,
+    "com.whatsapp" to R.drawable.icon_whatsapp,
+    "de.fiduciagad.banking.vr" to R.drawable.icon_vrbanking,
+    "de.fiduciagad.securego.vr" to R.drawable.icon_securego,
 )
 
 private const val WATERLINE = 0.3f
@@ -113,7 +116,7 @@ fun Home(apps: List<App>, onOpen: (App) -> Unit, onInfo: (App) -> Unit) {
             onInfo,
             Modifier
                 .align(Alignment.BottomCenter)
-                .height(maxHeight * WATERLINE)
+                .heightIn(max = maxHeight * WATERLINE)
                 .navigationBarsPadding(),
         )
     }
@@ -149,7 +152,7 @@ fun AppGrid(
     modifier: Modifier,
 ) {
     LazyVerticalGrid(
-        GridCells.Fixed(4),
+        GridCells.Fixed(5),
         modifier.fillMaxWidth().padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom),
     ) {

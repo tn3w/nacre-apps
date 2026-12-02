@@ -36,9 +36,9 @@ enum class Toggle(
 enum class Height(
     val row: Int,
 ) {
-    Short(46),
-    Normal(54),
-    Tall(62),
+    Short(50),
+    Normal(60),
+    Tall(68),
 }
 
 data class Clip(

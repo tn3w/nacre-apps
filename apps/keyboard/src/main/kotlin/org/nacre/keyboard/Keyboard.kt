@@ -73,6 +73,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val STRIP = 48.dp
+private val LIFT = 16.dp
 
 private class Colors(
     dark: Boolean,
@@ -122,7 +123,13 @@ fun Keyboard(service: KeyboardService) {
             else -> height.row.dp
         }
     val keysHeight = height.row.dp * if (numberRow) 5 else 4
-    Column(Modifier.fillMaxWidth().background(colors.board).navigationBarsPadding()) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.board)
+            .navigationBarsPadding()
+            .padding(bottom = LIFT),
+    ) {
         Strip(service, colors, toggles[Toggle.Suggestions] != false)
         when (service.panel) {
             Panel.Keys -> {
