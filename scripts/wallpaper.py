@@ -9,7 +9,6 @@ from PIL import Image, ImageDraw, ImageFilter
 WIDTH, HEIGHT = 1224, 2720
 INK = 0.25
 TONES = {"dark": (0, 1), "light": (1, 0)}
-LENS_Y = 186.5
 
 
 def grid():
@@ -81,105 +80,37 @@ def nacre(rng, x, y):
 
 def phone(scale):
     unit = 2 * scale
-    canvas = Image.new("L", (round(424 * unit) + 40, round(910 * unit) + 40))
+    canvas = Image.new("L", (round(73 * unit) + 40, round(153.9 * unit) + 40))
     planes = Image.new("L", canvas.size)
+    body = Image.new("L", canvas.size)
     draw = ImageDraw.Draw(canvas)
     flat = ImageDraw.Draw(planes)
-    line = round(2.4 * unit)
+    line = round(0.4 * unit)
 
     def at(*points):
-        origin = (293, 45)
-        return [round((value - origin[index % 2]) * unit) + 20
-                for index, value in enumerate(points)]
+        return [round(value * unit) + 20 for value in points]
 
-    def box(left, top, right, bottom, radius=0, fill=None):
+    def box(level, left, top, right, bottom, radius, fill=None):
         corners = at(left, top, right, bottom)
+        flat.rounded_rectangle(corners, radius * unit, level)
         draw.rounded_rectangle(corners, radius * unit, fill, 255, line)
 
-    def ring(center_x, center_y, radius, fill=None):
+    def ring(level, center_x, center_y, radius, fill=None):
         left, top = center_x - radius, center_y - radius
-        box(left, top, center_x + radius, center_y + radius, radius, fill)
+        box(level, left, top, center_x + radius, center_y + radius, radius, fill)
 
-    def plane(level, left, top, right, bottom, radius=0):
-        flat.rounded_rectangle(at(left, top, right, bottom), radius * unit, level)
+    ImageDraw.Draw(body).rounded_rectangle(at(0, 0, 73, 153.9), 10 * unit, 255)
+    box(40, 0, 0, 73, 153.9, 10)
+    box(70, 1.2, 1.2, 71.8, 152.7, 8.8)
+    for top, bottom in [(30, 40), (46, 60)]:
+        box(40, -0.8, top, 0, bottom, 0.4)
 
-    plane(40, 293, 45, 717, 955, 55)
-    plane(90, 313, 65, 697, 345, 10)
-    plane(70, 313, 350, 697, 940, 35)
-    plane(140, 338, 105, 655, 268, 80)
-    plane(200, 366, 131, 627, 242, 56)
-    plane(120, 397, 149.5, 519, 223.5, 37)
-    plane(120, 522, 149.5, 596, 223.5, 37)
-    for center_x, radius in [(432, 30), (492, 18), (559, 31)]:
-        left, right = center_x - radius, center_x + radius
-        plane(60, left, LENS_Y - radius, right, LENS_Y + radius, radius)
-    plane(160, 673, 140, 695, 296, 3)
+    box(140, 6, 7, 32, 21, 7, fill=0)
+    for center_x in (13, 25):
+        ring(60, center_x, 14, 4.5)
+        ring(90, center_x, 14, 1.8)
+    ring(200, 38, 14, 2.2)
 
-    box(293, 45, 717, 955, 55)
-    box(305, 57, 705, 943, 45)
-    for button in [(286, 240, 293, 290), (286, 302, 293, 355), (286, 402, 293, 455),
-                   (717, 272, 722, 300)]:
-        box(*button, 3)
-
-    draw.line(at(313, 348, 697, 348), 255, line)
-    draw.line(at(313, 128, 435, 128, 435, 65), 255, line)
-    box(398, 77, 410, 83, 3)
-    box(338, 105, 655, 268, 80, fill=0)
-    box(352, 118, 641, 255, 70)
-    box(366, 131, 627, 242, 56)
-    box(397, 149.5, 519, 223.5, 37)
-    ring(559, LENS_Y, 37)
-    lenses = [(432, 30), (432, 14), (492, 18), (492, 7), (559, 31), (559, 15)]
-    for center_x, radius in lenses:
-        ring(center_x, LENS_Y, radius)
-    ring(535, 104, 21, fill=0)
-    ring(535, 104, 9)
-
-    for index in range(8):
-        top = 140 + index * 19.5
-        box(673, top, 695, top + 16, 2, fill=255 if index == 7 else None)
-    for pad in [(413, 317, 475, 338), (523, 317, 583, 338), (588, 317, 620, 338)]:
-        box(*pad, 6)
-
-    screws = [(333, 95), (548, 76), (667, 93), (322, 218), (355, 330), (497, 330),
-              (651, 330), (476, 857), (689, 858), (328, 908), (645, 925), (708, 520)]
-    for center_x, center_y in screws:
-        ring(center_x, center_y, 6)
-        ring(center_x, center_y, 1.5, fill=255)
-    holes = [(608, 272), (624, 254), (343, 268), (331, 292), (373, 302), (452, 78),
-             (463, 78)]
-    for hole in holes:
-        ring(*hole, 2, fill=255)
-
-    plate = Image.new("L", canvas.size)
-    shape = ImageDraw.Draw(plate)
-    shape.rectangle(at(335, 375, 655, 545), 255)
-    shape.rectangle(at(435, 375, 655, 922), 255)
-    shape.polygon(at(335, 520, 435, 555, 435, 640), 255)
-    plate = plate.filter(ImageFilter.GaussianBlur(16 * unit))
-    plate = plate.point(lambda value: 255 * (value > 128))
-    inner = plate.filter(ImageFilter.MinFilter(line | 1))
-    canvas.paste(255, mask=Image.fromarray(np.asarray(plate) - np.asarray(inner)))
-    planes.paste(120, mask=plate)
-    plane(90, 510, 588, 605, 830, 14)
-    plane(150, 335, 850, 410, 895, 6)
-
-    box(483, 455, 585, 490, 17)
-    box(370, 405, 386, 437, 8)
-    box(510, 588, 605, 830, 14)
-    box(668, 360, 680, 385, 6)
-    box(452, 665, 461, 775, 4)
-    box(655, 665, 664, 775, 4)
-    draw.line(at(553, 860, 600, 860), 255, line)
-    for mark_x, mark_y in [(621, 432), (650, 518), (622, 597), (650, 597)]:
-        draw.line(at(mark_x, mark_y, mark_x, mark_y + 8), 255, line)
-    for index in range(4):
-        box(382 + index * 10, 813, 387 + index * 10, 826, 2)
-    box(335, 850, 410, 895, 6)
-    ring(400, 858, 4)
-
-    body = Image.new("L", canvas.size)
-    ImageDraw.Draw(body).rounded_rectangle(at(293, 45, 717, 955), 55 * unit, 255)
     size = canvas.width // 2, canvas.height // 2
     layers = [np.asarray(layer.resize(size, Image.LANCZOS)) / 255
               for layer in (canvas, planes, body)]
@@ -206,7 +137,7 @@ def reflect(rng, x, y, scene):
 
 
 def emerge(rng, x, y, environment):
-    lines, planes, body = phone(WIDTH * 0.66 / 424)
+    lines, planes, body = phone(WIDTH * 0.66 / 73)
     planes = blur(planes, 3)
     edges = 0.3 * blur(lines, 2.5) + 0.1 * blur(lines, 8)
     height = 0.5 * blur(body, 40) + edges + 0.3 * planes
