@@ -113,11 +113,10 @@ class KeyboardService :
         val type = info.inputType
         val kind = type and InputType.TYPE_MASK_CLASS
         val variation = type and InputType.TYPE_MASK_VARIATION
-        val numberPassword =
-            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        val numberPassword = kind == InputType.TYPE_CLASS_NUMBER &&
+            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
         val password =
-            (variation in passwords && kind == InputType.TYPE_CLASS_TEXT) ||
-                type == numberPassword
+            (variation in passwords && kind == InputType.TYPE_CLASS_TEXT) || numberPassword
         val email =
             variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
                 variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
