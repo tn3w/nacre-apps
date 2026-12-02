@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,6 +57,29 @@ private val CHROME_ICONS = mapOf(
     "com.whatsapp" to R.drawable.icon_whatsapp,
     "de.fiduciagad.banking.vr" to R.drawable.icon_vrbanking,
     "de.fiduciagad.securego.vr" to R.drawable.icon_securego,
+)
+
+private val SHORT_LABELS = mapOf(
+    "de.fiduciagad.banking.vr" to "VR Banking",
+    "de.fiduciagad.securego.vr" to "SecureGo",
+)
+
+private val ORDER = listOf(
+    "org.nacre.phone",
+    "org.nacre.messages",
+    "com.whatsapp",
+    "ch.protonmail.android",
+    "org.mozilla.fennec_fdroid",
+    "org.nacre.camera",
+    "org.nacre.gallery",
+    "org.nacre.clock",
+    "com.android.documentsui",
+    "dev.imranr.obtainium.fdroid",
+    "de.fiduciagad.banking.vr",
+    "de.fiduciagad.securego.vr",
+    "org.nacre.authenticator",
+    "ch.protonvpn.android.reproducible",
+    "com.android.settings",
 )
 
 private const val WATERLINE = 0.3f
@@ -83,12 +107,19 @@ class MainActivity : ComponentActivity() {
             val activity = info.activityInfo
             val chrome = CHROME_ICONS[activity.packageName]?.let(::getDrawable)
             val icon = chrome ?: info.loadIcon(packageManager)
+            val label = SHORT_LABELS[activity.packageName]
+                ?: info.loadLabel(packageManager)
             App(
-                info.loadLabel(packageManager).toString(),
+                label.toString(),
                 ComponentName(activity.packageName, activity.name),
                 icon.toBitmap(144, 144).asImageBitmap(),
             )
-        }.sortedBy { it.label.lowercase() }
+        }.sortedWith(compareBy({ rank(it) }, { it.label.lowercase() }))
+    }
+
+    private fun rank(app: App): Int {
+        val index = ORDER.indexOf(app.component.packageName)
+        return if (index == -1) ORDER.size else index
     }
 
     private fun open(app: App) {
@@ -165,7 +196,9 @@ fun AppGrid(
 @Composable
 fun AppIcon(app: App, onClick: () -> Unit, onLongClick: () -> Unit) {
     Column(
-        Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick),
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onLongClick = onLongClick, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(app.icon, app.label, Modifier.size(52.dp).clip(CircleShape))
@@ -175,7 +208,10 @@ fun AppIcon(app: App, onClick: () -> Unit, onLongClick: () -> Unit) {
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, start = 2.dp, end = 2.dp),
         )
     }
 }
