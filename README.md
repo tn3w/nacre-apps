@@ -238,4 +238,10 @@ Minimal, private system apps for a GrapheneOS-like Android ROM. No Google, no ne
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/ProtonMail/android-mail">Proton Mail</a>
   ·
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://f-droid.org/packages/org.mozilla.fennec_fdroid">Fennec</a>
+  ·
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://whatsapp.com">WhatsApp</a>
+  ·
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://apkpure.com/vr-banking/de.fiduciagad.banking.vr">VR Banking</a>
+  ·
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://apkpure.com/vr-securego-plus/de.fiduciagad.securego.vr">VR SecureGo plus</a>
 </p>
