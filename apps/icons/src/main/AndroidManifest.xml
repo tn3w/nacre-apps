@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <queries>
+    <package android:name="org.mozilla.fennec_fdroid" />
+    <package android:name="com.android.documentsui" />
+    <package android:name="dev.imranr.obtainium.fdroid" />
+    <package android:name="ch.protonmail.android" />
+    <package android:name="ch.protonvpn.android.reproducible" />
+  </queries>
+
+  <application android:allowBackup="false" android:label="Icons">
+    <activity
+      android:name=".MainActivity"
+      android:exported="true"
+      android:theme="@android:style/Theme.NoDisplay" />
+  </application>
+</manifest>
