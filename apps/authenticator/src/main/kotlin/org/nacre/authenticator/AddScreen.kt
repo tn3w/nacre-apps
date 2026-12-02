@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -23,10 +22,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,12 +38,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -60,44 +62,26 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun AddScreen(onDone: () -> Unit, onScan: () -> Unit) {
+fun AddScreen(onDone: () -> Unit, onScan: () -> Unit, onNew: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var link by rememberSaveable { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
     var issuer by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
-    var secret by rememberSaveable { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
     var counterBased by rememberSaveable { mutableStateOf(false) }
     var algorithm by rememberSaveable { mutableStateOf("SHA1") }
     var digits by rememberSaveable { mutableStateOf(6) }
     var period by rememberSaveable { mutableStateOf(30) }
-    var vault by remember { mutableStateOf<String?>(null) }
 
-    fun finish(tokens: List<Token>) {
-        Store.add(tokens)
-        Toast.makeText(context, "Added ${tokens.size}", Toast.LENGTH_SHORT).show()
+    fun finish(token: Token) {
+        Store.add(listOf(Entry.of(token)))
+        Toast.makeText(context, "Added", Toast.LENGTH_SHORT).show()
         onDone()
-    }
-
-    fun import(json: String, password: String = "") = scope.launch {
-        val result = withContext(Dispatchers.Default) {
-            runCatching { Aegis.parse(json, password) }
-        }
-        result.onSuccess(::finish).onFailure {
-            val wrongPassword = it is WrongPasswordException
-            val message = if (wrongPassword) it.message else "Not an Aegis export"
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val picker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        val json = uri?.let { read(context, it) }
-        val encrypted = runCatching { Aegis.isEncrypted(json!!) }.getOrDefault(false)
-        if (encrypted) vault = json else json?.let(::import)
     }
 
     val manual = base32Decode(secret)?.let {
@@ -109,12 +93,16 @@ fun AddScreen(onDone: () -> Unit, onScan: () -> Unit) {
             Modifier.verticalScroll(rememberScrollState()).padding(24.dp, 8.dp),
             Arrangement.spacedBy(16.dp)
         ) {
+            Button(onNew, Modifier.fillMaxWidth()) { Text("New password entry") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onScan, Modifier.weight(1f)) { Text("Scan QR code") }
                 OutlinedButton(
-                    { picker.launch(arrayOf("*/*")) },
+                    { Picker.launch(Pick.Aegis) },
                     Modifier.weight(1f)
                 ) { Text("Import Aegis") }
+            }
+            OutlinedButton({ Picker.launch(Pick.KeePass) }, Modifier.fillMaxWidth()) {
+                Text("Import KeePass")
             }
 
             OutlinedTextField(
@@ -130,7 +118,7 @@ fun AddScreen(onDone: () -> Unit, onScan: () -> Unit) {
                 }
             )
             Button(
-                { parseUri(link)?.let { finish(listOf(it)) } },
+                { parseUri(link)?.let(::finish) },
                 Modifier.fillMaxWidth(),
                 enabled = parseUri(link) != null
             ) { Text("Add link") }
@@ -146,19 +134,112 @@ fun AddScreen(onDone: () -> Unit, onScan: () -> Unit) {
             Choice(listOf(6, 7, 8), digits) { digits = it }
             if (!counterBased) Choice(listOf(30, 60), period) { period = it }
             Button(
-                { manual?.let { finish(listOf(it)) } },
+                { manual?.let(::finish) },
                 Modifier.fillMaxWidth(),
                 enabled = manual != null
             ) { Text("Add key") }
         }
     }
 
-    vault?.let { json ->
-        PasswordDialog(onDismiss = { vault = null }) { password ->
-            vault = null
-            import(json, password)
+}
+
+@Composable
+fun Transfers(entries: List<Entry>) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val results = Picker.results
+    var aegis by remember { mutableStateOf<String?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var rememberPassword by remember { mutableStateOf(true) }
+    val savedPassword = Store.vault.collectAsState().value?.keePassPassword.orEmpty()
+
+    fun show(message: String?) =
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+
+    fun added(imported: List<Entry>) {
+        Store.add(imported)
+        show("Imported ${imported.size}")
+    }
+
+    fun importAegis(json: String, password: String = "") = scope.launch {
+        val result = withContext(Dispatchers.Default) {
+            runCatching { Aegis.parse(json, password) }
+        }
+        result.onSuccess { added(it.map(Entry::of)) }.onFailure {
+            show(if (it is WrongPasswordException) it.message else "Not an Aegis export")
         }
     }
+
+    fun importKeePass(uri: Uri, keyUri: Uri?, password: String) = scope.launch {
+        val result = withContext(Dispatchers.Default) {
+            runCatching {
+                val bytes = requireNotNull(read(context, uri, MAX_KDBX_BYTES))
+                val keyFile = keyUri?.let { read(context, it, MAX_IMPORT_BYTES) }
+                require(keyUri == null || keyFile != null)
+                KeePass.parse(bytes, password, keyFile)
+            }
+        }
+        job = null
+        result.onSuccess {
+            val save = rememberPassword && password.isNotEmpty()
+            if (save) Store.setKeePassPassword(password)
+            added(it)
+        }.onFailure { show(importError(it)) }
+    }
+
+    LaunchedEffect(results[Pick.Aegis]) {
+        val uri = results.remove(Pick.Aegis) ?: return@LaunchedEffect
+        val json = read(context, uri, MAX_IMPORT_BYTES)?.decodeToString()
+            ?: return@LaunchedEffect show("Not an Aegis export")
+        val encrypted = runCatching { Aegis.isEncrypted(json) }.getOrDefault(false)
+        if (encrypted) aegis = json else importAegis(json)
+    }
+
+    job?.let { running ->
+        return BusyDialog("Deriving key…") {
+            running.cancel()
+            job = null
+        }
+    }
+
+    aegis?.let { json ->
+        PasswordDialog("Encrypted Aegis vault", { aegis = null }) { password ->
+            aegis = null
+            importAegis(json, password)
+        }
+    }
+
+    results[Pick.KeePass]?.let { uri ->
+        PasswordDialog(
+            "KeePass database",
+            onDismiss = { results.clear() },
+            initial = savedPassword,
+            extra = {
+                TextButton({ Picker.launch(Pick.KeyFile) }) {
+                    val selected = Pick.KeyFile in results
+                    Text(if (selected) "Key file selected" else "Add key file")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(rememberPassword, { rememberPassword = it })
+                    Text("Remember for export")
+                }
+            }
+        ) { password ->
+            results.remove(Pick.KeePass)
+            job = importKeePass(uri, results.remove(Pick.KeyFile), password)
+        }
+    }
+
+    results[Pick.Export]?.let { uri ->
+        ExportDialog(uri, entries) { results.remove(Pick.Export) }
+    }
+}
+
+private fun importError(error: Throwable) = when (error) {
+    is WrongPasswordException -> "Wrong password or key file"
+    is KdfTooExpensiveException, is DatabaseTooLargeException -> error.message
+    is OutOfMemoryError -> "Not enough memory for this database"
+    else -> "Not a KeePass database"
 }
 
 @Composable
@@ -186,13 +267,22 @@ fun <T> Choice(options: List<T>, selected: T, onSelect: (T) -> Unit) {
 }
 
 @Composable
-fun PasswordDialog(onDismiss: () -> Unit, onUnlock: (String) -> Unit) {
-    val password = rememberTextFieldState()
+fun PasswordDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    initial: String = "",
+    extra: @Composable () -> Unit = {},
+    onUnlock: (String) -> Unit
+) {
+    val password = remember { TextFieldState(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Encrypted Aegis vault") },
+        title = { Text(title) },
         text = {
-            OutlinedSecureTextField(password, label = { Text("Password") })
+            Column {
+                OutlinedSecureTextField(password, label = { Text("Password") })
+                extra()
+            }
         },
         confirmButton = {
             TextButton({ onUnlock(password.text.toString()) }) { Text("Unlock") }
@@ -217,7 +307,7 @@ fun ScanScreen(onBack: () -> Unit, onDone: () -> Unit) {
     Page("Scan QR code", onBack) {
         if (!granted) return@Page
         QrScanner { text ->
-            Store.add(listOfNotNull(parseUri(text)))
+            Store.add(listOfNotNull(parseUri(text)).map(Entry::of))
             onDone()
         }
     }
@@ -281,11 +371,10 @@ private fun decode(image: ImageProxy): String? = image.use {
 
 private const val MAX_IMPORT_BYTES = 4 shl 20
 
-private fun read(context: Context, uri: Uri) = runCatching {
-    val bytes = context.contentResolver.openInputStream(uri)?.use {
-        it.readNBytes(MAX_IMPORT_BYTES + 1)
-    }
-    bytes?.takeIf { it.size <= MAX_IMPORT_BYTES }?.decodeToString()
+private fun read(context: Context, uri: Uri, limit: Int) = runCatching {
+    val stream = context.contentResolver.openInputStream(uri)
+    val bytes = stream?.use { it.readNBytes(limit + 1) }
+    bytes?.takeIf { it.size <= limit }
 }.getOrNull()
 
 private fun clipboardText(context: Context) = context

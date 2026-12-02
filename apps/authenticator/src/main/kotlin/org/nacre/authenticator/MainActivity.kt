@@ -4,7 +4,17 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import android.hardware.biometrics.BiometricPrompt
+import android.hardware.biometrics.BiometricPrompt.AuthenticationResult
+import android.hardware.biometrics.BiometricPrompt.CryptoObject
+import android.net.Uri
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -12,8 +22,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,20 +39,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,108 +70,263 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.nacre.core.NacreTheme
 
-enum class Page { Codes, Add, Scan }
+enum class Page { Entries, Details, Edit, Add, Scan }
+
+enum class Pick { Aegis, KeePass, KeyFile, Export }
+
+private const val CLIPBOARD_SECONDS = 30L
+private const val CLIP_MARKER = "org.nacre.authenticator.clip"
+private const val INVALIDATED = "The screen lock was removed or changed, so Android " +
+    "destroyed the vault key and the vault cannot be decrypted anymore. " +
+    "Clear the app data and import your latest KeePass export."
+const val BACKUP_ADVICE = "Your vault is bound to this device's screen lock. " +
+    "Removing the screen lock destroys it permanently. Export a KeePass backup regularly."
+
+object Picker {
+    val results = mutableStateMapOf<Pick, Uri>()
+    private var waiting: Pick? = null
+    private var open: ActivityResultLauncher<Array<String>>? = null
+    private var create: ActivityResultLauncher<String>? = null
+
+    fun register(activity: ComponentActivity) {
+        open = activity.registerForActivityResult(OpenDocument(), ::deliver)
+        val contract = CreateDocument("application/octet-stream")
+        create = activity.registerForActivityResult(contract, ::deliver)
+    }
+
+    fun launch(pick: Pick) {
+        waiting = pick
+        if (pick == Pick.Export) {
+            create?.launch("authenticator.kdbx")
+        } else {
+            open?.launch(arrayOf("*/*"))
+        }
+    }
+
+    private fun deliver(uri: Uri?) {
+        val pick = waiting ?: return
+        waiting = null
+        uri?.let { results[pick] = it }
+    }
+}
 
 class MainActivity : ComponentActivity() {
+    private var authenticating = false
+    private var lockMessage by mutableStateOf("")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        setContent { NacreTheme { AuthenticatorApp() } }
+        Picker.register(this)
+        setContent {
+            NacreTheme {
+                val vault by Store.vault.collectAsState()
+                if (vault == null) {
+                    LockScreen(lockMessage, ::authenticate)
+                } else {
+                    AuthenticatorApp()
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Store.vault.value == null) authenticate()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) Store.lock()
+    }
+
+    private fun authenticate() {
+        if (authenticating) return
+        lockMessage = ""
+        val cipher = try {
+            Store.unlockCipher()
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            lockMessage = INVALIDATED
+            return
+        } catch (error: Exception) {
+            lockMessage = "Vault could not be opened: ${error.message}"
+            return
+        }
+
+        authenticating = true
+        BiometricPrompt.Builder(this)
+            .setTitle("Unlock Authenticator")
+            .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
+            .build()
+            .authenticate(
+                CryptoObject(cipher),
+                CancellationSignal(),
+                mainExecutor,
+                callback
+            )
+    }
+
+    private val callback = object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: AuthenticationResult) {
+            authenticating = false
+            val cipher = result.cryptoObject?.cipher ?: return
+            runCatching { Store.unlock(cipher) }
+                .onFailure { lockMessage = "Vault could not be opened: ${it.message}" }
+        }
+
+        override fun onAuthenticationError(code: Int, message: CharSequence) {
+            authenticating = false
+            lockMessage = message.toString()
+        }
+    }
+}
+
+@Composable
+fun LockScreen(message: String, onUnlock: () -> Unit) {
+    Page("Authenticator") {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            Alignment.CenterHorizontally
+        ) {
+            Text(message, color = MaterialTheme.colorScheme.outline)
+            Button(onUnlock) { Text("Unlock") }
+        }
     }
 }
 
 @Composable
 fun AuthenticatorApp() {
-    var page by rememberSaveable { mutableStateOf(Page.Codes) }
-    val done = { page = Page.Codes }
-    BackHandler(page == Page.Add, done)
-    BackHandler(page == Page.Scan) { page = Page.Add }
+    val vault by Store.vault.collectAsState()
+    val entries = vault?.entries.orEmpty()
+    var page by rememberSaveable { mutableStateOf(Page.Entries) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val entry = entries.firstOrNull { it.id == selected }
+    val done = { page = Page.Entries }
+    val back = { page = if (page == Page.Scan) Page.Add else Page.Entries }
+    BackHandler(page != Page.Entries, back)
 
-    when (page) {
-        Page.Codes -> CodesScreen { page = Page.Add }
-        Page.Add -> AddScreen(done, onScan = { page = Page.Scan })
-        Page.Scan -> ScanScreen(onBack = { page = Page.Add }, onDone = done)
+    fun open(target: Page, id: String? = null) {
+        selected = id
+        page = target
     }
+
+    when {
+        page == Page.Add -> AddScreen(
+            done,
+            onScan = { page = Page.Scan },
+            onNew = { open(Page.Edit) }
+        )
+        page == Page.Scan -> ScanScreen(onBack = back, onDone = done)
+        page == Page.Edit -> EditScreen(entry ?: remember { Entry() }, done)
+        page == Page.Details && entry != null -> DetailsScreen(entry, done) {
+            open(Page.Edit, entry.id)
+        }
+        else -> EntriesScreen(
+            entries,
+            onAdd = { page = Page.Add },
+            onOpen = { open(Page.Details, it.id) }
+        )
+    }
+
+    Transfers(entries)
+    Notices()
 }
 
 @Composable
-fun CodesScreen(onAdd: () -> Unit) {
-    val tokens by Store.tokens.collectAsState()
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            value = System.currentTimeMillis()
-            delay(1000 - value % 1000)
-        }
+fun Notices() {
+    val context = LocalContext.current
+    val error by Store.error.collectAsState()
+    val created by Store.created.collectAsState()
+
+    LaunchedEffect(error) {
+        val message = error ?: return@LaunchedEffect
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        Store.error.value = null
     }
-    var deleting by remember { mutableStateOf<Token?>(null) }
+
+    if (!created) return
+    AlertDialog(
+        onDismissRequest = { Store.created.value = false },
+        title = { Text("Keep a backup") },
+        text = { Text(BACKUP_ADVICE) },
+        confirmButton = { TextButton({ Store.created.value = false }) { Text("OK") } }
+    )
+}
+
+@Composable
+fun EntriesScreen(entries: List<Entry>, onAdd: () -> Unit, onOpen: (Entry) -> Unit) {
+    val seconds = rememberSeconds()
+    var query by rememberSaveable { mutableStateOf("") }
+    val shown = entries.filter { it.matches(query) }
 
     Page("Authenticator", actions = {
+        TextButton({ Picker.launch(Pick.Export) }, enabled = entries.isNotEmpty()) {
+            Text("Export")
+        }
+        val context = LocalContext.current
+        TextButton({ clearCopied(context).also { Store.lock() } }) { Text("Lock") }
         IconButton(onClick = onAdd) { Icon(painterResource(R.drawable.ic_add), "Add") }
     }) {
-        if (tokens.isEmpty()) {
+        OutlinedTextField(
+            query,
+            { query = it },
+            Modifier.fillMaxWidth().padding(16.dp, 0.dp),
+            label = { Text("Search") },
+            singleLine = true
+        )
+        if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize(), Alignment.Center) {
-                Text("No codes yet", color = MaterialTheme.colorScheme.outline)
+                Text("No entries", color = MaterialTheme.colorScheme.outline)
             }
             return@Page
         }
         LazyColumn(Modifier.fillMaxSize()) {
-            items(tokens, key = { it.uri() }) { token ->
-                CodeRow(token, now / 1000) { deleting = token }
+            items(shown, key = { it.id }) { entry ->
+                EntryRow(entry, seconds) { onOpen(entry) }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
             }
         }
     }
+}
 
-    deleting?.let { token ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("Delete ${token.label}?") },
-            text = { Text("You may lose access to this account.") },
-            confirmButton = {
-                TextButton(onClick = { Store.remove(token).also { deleting = null } }) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text("Cancel") }
-            }
-        )
+@Composable
+fun EntryRow(entry: Entry, seconds: Long, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(24.dp, 12.dp)) {
+        Text(entry.label, style = MaterialTheme.typography.titleMedium)
+        val subtitle = listOf(entry.username, entry.group).filter { it.isNotBlank() }
+        if (subtitle.isNotEmpty()) {
+            Text(subtitle.joinToString(" · "), color = MaterialTheme.colorScheme.outline)
+        }
+        entry.otp?.let { CodeRow(entry, it, seconds) }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun CodeRow(token: Token, seconds: Long, onDelete: () -> Unit) {
+fun CodeRow(entry: Entry, token: Token, seconds: Long) {
     val context = LocalContext.current
     val code = token.code(seconds)
 
-    Row(
-        Modifier.fillMaxWidth()
-            .combinedClickable(onLongClick = onDelete) { copy(context, code) }
-            .padding(24.dp, 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                token.label.ifEmpty { "Unnamed" },
-                color = MaterialTheme.colorScheme.outline,
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                code.chunked((code.length + 1) / 2).joinToString(" "),
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Light,
-                fontFamily = FontFamily.Monospace
-            )
-        }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            code.chunked((code.length + 1) / 2).joinToString(" "),
+            Modifier.weight(1f).clickable { copy(context, "Code", code) },
+            fontSize = 36.sp,
+            fontWeight = FontWeight.Light,
+            fontFamily = FontFamily.Monospace
+        )
 
         if (token.counterBased) {
-            IconButton(onClick = { Store.next(token) }) {
+            IconButton(onClick = { Store.next(entry) }) {
                 Icon(painterResource(R.drawable.ic_rotate), "Next code")
             }
             return@Row
@@ -163,6 +337,78 @@ fun CodeRow(token: Token, seconds: Long, onDelete: () -> Unit) {
             trackColor = MaterialTheme.colorScheme.surfaceVariant
         )
     }
+}
+
+@Composable
+fun ExportDialog(uri: Uri, entries: List<Entry>, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val saved = Store.vault.collectAsState().value?.keePassPassword.orEmpty()
+    val password = remember { TextFieldState(saved) }
+    var job by remember { mutableStateOf<Job?>(null) }
+
+    fun export(secret: String) = scope.launch {
+        val result = withContext(Dispatchers.Default) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")!!.use { output ->
+                    KeePass.export(entries, secret, output)
+                }
+            }
+        }
+        if (result.isSuccess) Store.setKeePassPassword(secret)
+        val message = if (result.isSuccess) "Exported ${entries.size}" else "Failed"
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        onDone()
+    }
+
+    job?.let { running ->
+        return BusyDialog("Encrypting…") { running.cancel().also { onDone() } }
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Export KeePass database") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedSecureTextField(password, label = { Text("KeePass password") })
+                Text(BACKUP_ADVICE, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                { job = export(password.text.toString()) },
+                enabled = password.text.isNotEmpty()
+            ) { Text("Export") }
+        },
+        dismissButton = { TextButton(onDone) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun BusyDialog(message: String, onCancel: () -> Unit) = AlertDialog(
+    onDismissRequest = {},
+    confirmButton = {},
+    dismissButton = { TextButton(onCancel) { Text("Cancel") } },
+    text = { Busy(message) }
+)
+
+@Composable
+fun Busy(message: String) = Row(
+    horizontalArrangement = Arrangement.spacedBy(16.dp),
+    verticalAlignment = Alignment.CenterVertically
+) {
+    CircularProgressIndicator(Modifier.size(28.dp))
+    Text(message)
+}
+
+@Composable
+fun rememberSeconds(): Long {
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(1000 - value % 1000)
+        }
+    }
+    return now / 1000
 }
 
 @Composable
@@ -197,11 +443,28 @@ fun Page(
     }
 }
 
-fun copy(context: Context, code: String) {
-    val clip = ClipData.newPlainText("Code", code)
+private val clipboardTimer = Handler(Looper.getMainLooper())
+
+fun copy(context: Context, label: String, text: String) {
+    val clip = ClipData.newPlainText(label, text)
     clip.description.extras = PersistableBundle().apply {
         putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        putBoolean(CLIP_MARKER, true)
     }
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-    Toast.makeText(context, "Code copied", Toast.LENGTH_SHORT).show()
+    clipboard(context).setPrimaryClip(clip)
+    clipboardTimer.removeCallbacksAndMessages(null)
+    val appContext = context.applicationContext
+    clipboardTimer.postDelayed({ clearCopied(appContext) }, CLIPBOARD_SECONDS * 1000)
+    Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
 }
+
+fun clearCopied(context: Context) {
+    val clipboard = clipboard(context)
+    val description = clipboard.primaryClipDescription
+    val ours = description?.extras?.getBoolean(CLIP_MARKER) ?: true
+    if (ours) clipboard.clearPrimaryClip()
+    clipboardTimer.removeCallbacksAndMessages(null)
+}
+
+private fun clipboard(context: Context) =
+    context.applicationContext.getSystemService(ClipboardManager::class.java)

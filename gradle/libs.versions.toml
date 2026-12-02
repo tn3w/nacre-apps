@@ -11,6 +11,7 @@ desugar = "2.1.5"
 iptproxy = "5.9.0"
 junit = "4.13.2"
 json = "20240303"
+kotpass = "0.13.0"
 
 [libraries]
 camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
@@ -26,6 +27,7 @@ tor-android = { module = "info.guardianproject:tor-android", version.ref = "tor-
 zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 junit = { module = "junit:junit", version.ref = "junit" }
 json = { module = "org.json:json", version.ref = "json" }
+kotpass = { module = "app.keemobile:kotpass", version.ref = "kotpass" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
