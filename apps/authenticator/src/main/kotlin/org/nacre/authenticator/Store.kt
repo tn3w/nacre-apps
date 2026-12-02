@@ -116,7 +116,7 @@ object Store {
         val updated = change(vault.value ?: return)
         runCatching { write(vaultFile, sealVault(key, updated)) }
             .onSuccess { vault.value = updated }
-            .onFailure { error.value = "Could not save: ${it.message}" }
+            .onFailure { error.value = "Could not save the vault. Please try again." }
     }
 
     private fun create(cipher: Cipher): ByteArray {
@@ -124,8 +124,9 @@ object Store {
         if (vaultFile.baseFile.exists() && !migrating) throw MissingVaultKeyException()
 
         val key = ByteArray(32).also(SecureRandom()::nextBytes)
+        val wrapped = wrap(cipher, key)
         write(vaultFile, sealVault(key, migrate()))
-        write(keyFile, wrap(cipher, key))
+        write(keyFile, wrapped)
         created.value = true
         return key
     }
@@ -170,7 +171,7 @@ object Store {
 
     private fun migrate(): Vault {
         val sealed = readOrNull(legacyFile::readFully) ?: return Vault()
-        val key = keyStore.getKey(LEGACY_ALIAS, null) ?: return Vault()
+        val key = keyStore.getKey(LEGACY_ALIAS, null) ?: throw MissingVaultKeyException()
         val tokens = open(key, sealed).decodeToString().lines().mapNotNull(::parseUri)
         return Vault(tokens.map(Entry::of))
     }

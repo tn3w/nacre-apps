@@ -70,6 +70,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -89,6 +91,20 @@ private const val INVALIDATED = "The screen lock was removed or changed, so Andr
 const val BACKUP_ADVICE = "Your vault is bound to this device's screen lock. " +
     "Removing the screen lock destroys it permanently. Export a KeePass backup regularly."
 
+var backgroundBusy by mutableStateOf(false)
+    private set
+
+suspend fun <T> inBackground(block: () -> T): Result<T> {
+    backgroundBusy = true
+    return withContext(Dispatchers.Default) {
+        try {
+            runCatching(block)
+        } finally {
+            backgroundBusy = false
+        }
+    }
+}
+
 object Picker {
     val results = mutableStateMapOf<Pick, Uri>()
     private var waiting: Pick? = null
@@ -102,6 +118,7 @@ object Picker {
     }
 
     fun launch(pick: Pick) {
+        if (backgroundBusy && pick != Pick.KeyFile) return
         waiting = pick
         if (pick == Pick.Export) {
             create?.launch("authenticator.kdbx")
@@ -154,11 +171,8 @@ class MainActivity : ComponentActivity() {
         lockMessage = ""
         val cipher = try {
             Store.unlockCipher()
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            lockMessage = INVALIDATED
-            return
         } catch (error: Exception) {
-            lockMessage = "Vault could not be opened: ${error.message}"
+            lockMessage = unlockError(error)
             return
         }
 
@@ -180,7 +194,7 @@ class MainActivity : ComponentActivity() {
             authenticating = false
             val cipher = result.cryptoObject?.cipher ?: return
             runCatching { Store.unlock(cipher) }
-                .onFailure { lockMessage = "Vault could not be opened: ${it.message}" }
+                .onFailure { lockMessage = unlockError(it) }
         }
 
         override fun onAuthenticationError(code: Int, message: CharSequence) {
@@ -188,6 +202,14 @@ class MainActivity : ComponentActivity() {
             lockMessage = message.toString()
         }
     }
+}
+
+private fun unlockError(error: Throwable) = when (error) {
+    is KeyPermanentlyInvalidatedException -> INVALIDATED
+    is MissingVaultKeyException -> "The vault key is missing, so the vault cannot be " +
+        "opened. Your data was left untouched."
+    is IOException -> "The vault could not be read. Please try again."
+    else -> "The vault could not be opened."
 }
 
 @Composable
@@ -270,7 +292,8 @@ fun EntriesScreen(entries: List<Entry>, onAdd: () -> Unit, onOpen: (Entry) -> Un
     val shown = entries.filter { it.matches(query) }
 
     Page("Authenticator", actions = {
-        TextButton({ Picker.launch(Pick.Export) }, enabled = entries.isNotEmpty()) {
+        val idle = entries.isNotEmpty() && !backgroundBusy
+        TextButton({ Picker.launch(Pick.Export) }, enabled = idle) {
             Text("Export")
         }
         val context = LocalContext.current
@@ -348,12 +371,13 @@ fun ExportDialog(uri: Uri, entries: List<Entry>, onDone: () -> Unit) {
     var job by remember { mutableStateOf<Job?>(null) }
 
     fun export(secret: String) = scope.launch {
-        val result = withContext(Dispatchers.Default) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri, "wt")!!.use { output ->
-                    KeePass.export(entries, secret, output)
-                }
-            }
+        val encrypted = inBackground {
+            val output = ByteArrayOutputStream()
+            KeePass.export(entries, secret, output)
+            output.toByteArray()
+        }
+        val result = encrypted.mapCatching { bytes ->
+            context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
         }
         if (result.isSuccess) Store.setKeePassPassword(secret)
         val message = if (result.isSuccess) "Exported ${entries.size}" else "Failed"
@@ -461,7 +485,7 @@ fun copy(context: Context, label: String, text: String) {
 fun clearCopied(context: Context) {
     val clipboard = clipboard(context)
     val description = clipboard.primaryClipDescription
-    val ours = description?.extras?.getBoolean(CLIP_MARKER) ?: true
+    val ours = description?.extras?.getBoolean(CLIP_MARKER) ?: false
     if (ours) clipboard.clearPrimaryClip()
     clipboardTimer.removeCallbacksAndMessages(null)
 }

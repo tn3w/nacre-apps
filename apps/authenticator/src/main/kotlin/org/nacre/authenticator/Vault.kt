@@ -36,11 +36,22 @@ data class Vault(
         .toString()
 
     fun merge(added: List<Entry>): Vault {
-        val known = entries.map { it.copy(id = "") }
-        val fresh = added.filter { it.copy(id = "") !in known }.associateBy { it.id }
-        val updated = entries.map { fresh[it.id] ?: it }
+        val fresh = fresh(added).associateBy { it.id }
+        val updated = entries.map { old ->
+            fresh[old.id]?.let { keepCounter(old, it) } ?: old
+        }
         val ids = entries.map { it.id }.toSet()
         return copy(entries = updated + fresh.values.filter { it.id !in ids })
+    }
+
+    fun replacedBy(added: List<Entry>): Int {
+        val ids = entries.map { it.id }.toSet()
+        return fresh(added).distinctBy { it.id }.count { it.id in ids }
+    }
+
+    private fun fresh(added: List<Entry>): List<Entry> {
+        val known = entries.map { it.copy(id = "") }
+        return added.filter { it.copy(id = "") !in known }
     }
 
     companion object {
@@ -54,6 +65,12 @@ data class Vault(
             )
         }
     }
+}
+
+private fun keepCounter(old: Entry, new: Entry): Entry {
+    val counter = old.otp?.counter ?: return new
+    val token = new.otp?.takeIf { it.counterBased && it.counter < counter } ?: return new
+    return new.copy(otp = token.copy(counter = counter))
 }
 
 private fun entryJson(entry: Entry) = JSONObject()

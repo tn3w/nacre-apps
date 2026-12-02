@@ -61,10 +61,8 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun AddScreen(onDone: () -> Unit, onScan: () -> Unit, onNew: () -> Unit) {
@@ -98,10 +96,15 @@ fun AddScreen(onDone: () -> Unit, onScan: () -> Unit, onNew: () -> Unit) {
                 OutlinedButton(onScan, Modifier.weight(1f)) { Text("Scan QR code") }
                 OutlinedButton(
                     { Picker.launch(Pick.Aegis) },
-                    Modifier.weight(1f)
+                    Modifier.weight(1f),
+                    enabled = !backgroundBusy
                 ) { Text("Import Aegis") }
             }
-            OutlinedButton({ Picker.launch(Pick.KeePass) }, Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                { Picker.launch(Pick.KeePass) },
+                Modifier.fillMaxWidth(),
+                enabled = !backgroundBusy
+            ) {
                 Text("Import KeePass")
             }
 
@@ -151,33 +154,29 @@ fun Transfers(entries: List<Entry>) {
     var aegis by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var rememberPassword by remember { mutableStateOf(true) }
+    var pending by remember { mutableStateOf<List<Entry>?>(null) }
     val savedPassword = Store.vault.collectAsState().value?.keePassPassword.orEmpty()
 
     fun show(message: String?) =
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
 
     fun added(imported: List<Entry>) {
-        Store.add(imported)
-        show("Imported ${imported.size}")
+        pending = imported
     }
 
     fun importAegis(json: String, password: String = "") = scope.launch {
-        val result = withContext(Dispatchers.Default) {
-            runCatching { Aegis.parse(json, password) }
-        }
+        val result = inBackground { Aegis.parse(json, password) }
         result.onSuccess { added(it.map(Entry::of)) }.onFailure {
             show(if (it is WrongPasswordException) it.message else "Not an Aegis export")
         }
     }
 
     fun importKeePass(uri: Uri, keyUri: Uri?, password: String) = scope.launch {
-        val result = withContext(Dispatchers.Default) {
-            runCatching {
-                val bytes = requireNotNull(read(context, uri, MAX_KDBX_BYTES))
-                val keyFile = keyUri?.let { read(context, it, MAX_IMPORT_BYTES) }
-                require(keyUri == null || keyFile != null)
-                KeePass.parse(bytes, password, keyFile)
-            }
+        val result = inBackground {
+            val bytes = requireNotNull(read(context, uri, MAX_KDBX_BYTES))
+            val keyFile = keyUri?.let { read(context, it, MAX_IMPORT_BYTES) }
+            require(keyUri == null || keyFile != null)
+            KeePass.parse(bytes, password, keyFile)
         }
         job = null
         result.onSuccess {
@@ -200,6 +199,23 @@ fun Transfers(entries: List<Entry>) {
             running.cancel()
             job = null
         }
+    }
+
+    pending?.let { imported ->
+        val replaced = Store.vault.collectAsState().value?.replacedBy(imported) ?: 0
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("Import ${imported.size} entries?") },
+            text = { Text("$replaced existing entries will be replaced.") },
+            confirmButton = {
+                TextButton({
+                    pending = null
+                    Store.add(imported)
+                    show("Imported ${imported.size}")
+                }) { Text("Import") }
+            },
+            dismissButton = { TextButton({ pending = null }) { Text("Cancel") } }
+        )
     }
 
     aegis?.let { json ->
@@ -237,7 +253,8 @@ fun Transfers(entries: List<Entry>) {
 
 private fun importError(error: Throwable) = when (error) {
     is WrongPasswordException -> "Wrong password or key file"
-    is KdfTooExpensiveException, is DatabaseTooLargeException -> error.message
+    is KdfTooExpensiveException, is DatabaseTooLargeException,
+    is UnsafeXmlException -> error.message
     is OutOfMemoryError -> "Not enough memory for this database"
     else -> "Not a KeePass database"
 }

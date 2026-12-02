@@ -19,6 +19,7 @@ import app.keemobile.kotpass.models.XmlContext
 import app.keemobile.kotpass.xml.DefaultXmlContentParser
 import app.keemobile.kotpass.xml.XmlContentParser
 import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Base64
@@ -35,6 +36,7 @@ const val EXPORT_ITERATIONS = 10UL
 
 private const val MAX_MEMORY = 268_435_456UL
 private const val MAX_INFLATED_BYTES = 64L shl 20
+private const val MAX_XML_BYTES = 16L shl 20
 private const val MAX_ITERATIONS = 100UL
 private const val MAX_PARALLELISM = 64U
 private const val MAX_AES_ROUNDS = 50_000_000UL
@@ -47,17 +49,38 @@ private class InflationLimitedCipher(private val cipher: CipherProvider) :
         cipher.decrypt(key, iv, data).also(::checkInflatedSize)
 }
 
-private class LimitedInputStream(input: InputStream) : FilterInputStream(input) {
+private open class LimitedInputStream(input: InputStream, private val limit: Long) :
+    FilterInputStream(input) {
     private var total = 0L
 
-    override fun read() = super.read().also { if (it >= 0) count(1) }
+    override fun read() =
+        super.read().also { if (it >= 0) inspect(byteArrayOf(it.toByte())) }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int) =
-        super.read(buffer, offset, length).also { if (it > 0) count(it) }
+        super.read(buffer, offset, length).also {
+            if (it > 0) inspect(buffer.copyOfRange(offset, offset + it))
+        }
 
-    private fun count(bytes: Int) {
-        total += bytes
-        if (total > MAX_INFLATED_BYTES) throw DatabaseTooLargeException()
+    protected open fun inspect(bytes: ByteArray) {
+        total += bytes.size
+        if (total > limit) throw DatabaseTooLargeException()
+    }
+}
+
+private class XmlGuardStream(input: InputStream) :
+    LimitedInputStream(input, MAX_XML_BYTES) {
+    private var window = 0
+
+    override fun inspect(bytes: ByteArray) {
+        super.inspect(bytes)
+        bytes.forEach { byte ->
+            window = (window shl 8 or (byte.toInt() and 0xFF)) and 0xFFFFFF
+            if (window in declarations) throw UnsafeXmlException()
+        }
+    }
+
+    private val declarations = listOf("<!D", "<!E").map {
+        it.fold(0) { result, char -> result shl 8 or char.code }
     }
 }
 
@@ -65,16 +88,18 @@ private object LimitedXmlParser : XmlContentParser by DefaultXmlContentParser {
     override fun unmarshalContent(
         source: InputStream,
         contextBlock: (Meta) -> XmlContext.Decode
-    ) = DefaultXmlContentParser.unmarshalContent(LimitedInputStream(source), contextBlock)
+    ) = DefaultXmlContentParser.unmarshalContent(XmlGuardStream(source), contextBlock)
 }
 
-class DatabaseTooLargeException : Exception("Database content is too large")
+class DatabaseTooLargeException : IOException("Database content is too large")
+
+class UnsafeXmlException : IOException("Database uses a forbidden DOCTYPE or ENTITY")
 
 fun checkInflatedSize(data: ByteArray) {
     val gzip = data.size > 2 && data[0] == 0x1f.toByte() && data[1] == 0x8b.toByte()
     if (!gzip) return
     val buffer = ByteArray(8192)
-    LimitedInputStream(GZIPInputStream(data.inputStream())).use {
+    LimitedInputStream(GZIPInputStream(data.inputStream()), MAX_INFLATED_BYTES).use {
         while (it.read(buffer) >= 0) continue
     }
 }
