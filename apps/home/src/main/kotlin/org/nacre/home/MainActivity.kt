@@ -92,7 +92,8 @@ class MainActivity : ComponentActivity() {
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(app.component)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         startActivity(intent)
     }
 
@@ -141,7 +142,12 @@ fun Clock(modifier: Modifier) {
 private fun pattern(text: String) = DateTimeFormatter.ofPattern(text)
 
 @Composable
-fun AppGrid(apps: List<App>, onOpen: (App) -> Unit, onInfo: (App) -> Unit, modifier: Modifier) {
+fun AppGrid(
+    apps: List<App>,
+    onOpen: (App) -> Unit,
+    onInfo: (App) -> Unit,
+    modifier: Modifier,
+) {
     LazyVerticalGrid(
         GridCells.Fixed(4),
         modifier.fillMaxWidth().padding(horizontal = 12.dp),
