@@ -1,11 +1,13 @@
 package org.nacre.camera
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.net.wifi.WifiNetworkSuggestion
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.camera.core.ImageAnalysis
@@ -167,7 +169,13 @@ fun ScanResult(text: String, onDismiss: () -> Unit) {
 
 private fun copy(context: Context, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
-    clipboard.setPrimaryClip(ClipData.newPlainText("Scanned code", text))
+    val clip = ClipData.newPlainText("Scanned code", text)
+    if (text.lowercase().startsWith("wifi:")) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    clipboard.setPrimaryClip(clip)
 }
 
 private fun share(context: Context, text: String) {
