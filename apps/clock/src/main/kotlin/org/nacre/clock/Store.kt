@@ -29,6 +29,11 @@ class ClockApplication : Application() {
             listOf(
                 ringing,
                 NotificationChannel(Timer.CHANNEL, "Timers", low),
+                NotificationChannel(
+                    Events.CHANNEL,
+                    "Event reminders",
+                    NotificationManager.IMPORTANCE_HIGH
+                ),
                 NotificationChannel(Alarm.UPCOMING_CHANNEL, "Upcoming alarms", low),
                 NotificationChannel(
                     Alarm.MISSED_CHANNEL,
@@ -38,6 +43,7 @@ class ClockApplication : Application() {
             )
         )
         Scheduler.rescheduleAll(this, late = false)
+        Events.load(this)
     }
 }
 

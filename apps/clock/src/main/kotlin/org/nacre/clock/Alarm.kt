@@ -153,6 +153,9 @@ object Scheduler {
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val uri = intent.data ?: return
+        if (uri.scheme == "reminder") return Events.remind(context)
+        val part = uri.schemeSpecificPart
+        if (uri.scheme == "event-snooze") return Events.snooze(context, part)
         val id = uri.schemeSpecificPart.toIntOrNull() ?: return
         when (uri.scheme) {
             "alarm" -> Store.alarm(id)?.let { ring(context, it) }
@@ -183,8 +186,11 @@ class AlarmReceiver : BroadcastReceiver() {
 }
 
 class RescheduleReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) =
+    override fun onReceive(context: Context, intent: Intent) {
         Scheduler.rescheduleAll(context, late = true)
+        Events.load(context)
+        if (Events.ready.value) Events.scheduleReminders()
+    }
 }
 
 private fun ring(context: Context, alarm: Alarm) {

@@ -27,6 +27,7 @@ import org.nacre.core.NacreTheme
 
 enum class Tab(val label: String, val icon: Int) {
     Alarm("Alarm", R.drawable.ic_alarm),
+    Calendar("Calendar", R.drawable.ic_calendar),
     Clock("Clock", R.drawable.ic_clock),
     Timer("Timer", R.drawable.ic_timer),
     Stopwatch("Stopwatch", R.drawable.ic_stopwatch);
@@ -62,6 +63,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        Events.load(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
@@ -75,6 +81,11 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent) {
         val trusted = intent.component?.className == "$packageName.SetAlarm"
         Tab.named(intent.getStringExtra("tab"))?.let { tab.value = it }
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "content") {
+            tab.value = Tab.Calendar
+            Events.pendingImport.value = intent.data
+            return
+        }
         when (intent.action) {
             AlarmClock.ACTION_SET_ALARM -> setAlarm(intent, trusted)
             AlarmClock.ACTION_SET_TIMER -> setTimer(intent, trusted)
@@ -141,6 +152,7 @@ fun ClockApp(tab: MutableState<Tab>, creatingAlarm: MutableState<Boolean>) {
         Box(Modifier.padding(padding)) {
             when (tab.value) {
                 Tab.Alarm -> AlarmScreen(creatingAlarm)
+                Tab.Calendar -> CalendarScreen()
                 Tab.Clock -> ClockScreen()
                 Tab.Timer -> TimerScreen()
                 Tab.Stopwatch -> StopwatchScreen()

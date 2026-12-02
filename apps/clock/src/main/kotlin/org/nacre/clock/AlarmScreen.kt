@@ -257,7 +257,7 @@ fun Setting(title: String, onClick: () -> Unit, value: @Composable () -> Unit) {
 }
 
 @Composable
-private fun DayPicker(days: Set<DayOfWeek>, onChange: (Set<DayOfWeek>) -> Unit) {
+fun DayPicker(days: Set<DayOfWeek>, onChange: (Set<DayOfWeek>) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         val locale = LocalConfiguration.current.locales[0]
         orderedDays(locale).forEach { day ->
