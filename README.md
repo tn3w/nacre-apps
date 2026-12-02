@@ -202,6 +202,17 @@ Minimal, private system apps for a GrapheneOS-like Android ROM. No Google, no ne
 
 <br>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/authenticator/readme/badge-dark.png">
+    <img src="apps/authenticator/readme/badge-light.png" width="296" alt="Authenticator">
+  </picture>
+</p>
+
+<p align="center">Offline TOTP and HOTP codes in a Keystore-encrypted vault: QR scan, otpauth links, manual keys and import of plain or encrypted Aegis exports.</p>
+
+<br>
+
 <p align="center"><b>Wallpapers</b></p>
 
 <p align="center">Liquid-chrome diffraction, contour and nacre wallpapers for light and dark mode in the icon sheen style, made by <code>scripts/wallpaper.py</code>.</p>

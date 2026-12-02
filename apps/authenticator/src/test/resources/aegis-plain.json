@@ -1,0 +1,68 @@
+{
+    "version": 1,
+    "header": {
+        "slots": null,
+        "params": null
+    },
+    "db": {
+        "version": 2,
+        "entries": [
+            {
+                "type": "totp",
+                "uuid": "051fdc3a-198f-482e-bf66-3d19c5097e42",
+                "name": "alice@example.com",
+                "issuer": "Example",
+                "note": "",
+                "icon": null,
+                "info": {
+                    "secret": "JBSWY3DPEHPK3PXP",
+                    "algo": "SHA1",
+                    "digits": 6,
+                    "period": 30
+                }
+            },
+            {
+                "type": "totp",
+                "uuid": "20ef83e0-69fd-4406-b553-be8b2f37f7b8",
+                "name": "bob",
+                "issuer": "Forge",
+                "note": "",
+                "icon": null,
+                "info": {
+                    "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+                    "algo": "SHA256",
+                    "digits": 8,
+                    "period": 60
+                }
+            },
+            {
+                "type": "hotp",
+                "uuid": "082ac268-895a-4e49-9c4e-dd2278a4da19",
+                "name": "carol",
+                "issuer": "Bank",
+                "note": "",
+                "icon": null,
+                "info": {
+                    "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+                    "algo": "SHA1",
+                    "digits": 6,
+                    "counter": 5
+                }
+            },
+            {
+                "type": "steam",
+                "uuid": "6f2ad40e-7854-4f13-8f56-85245857b8e2",
+                "name": "dave",
+                "issuer": "Steam",
+                "note": "",
+                "icon": null,
+                "info": {
+                    "secret": "JBSWY3DPEHPK3PXP",
+                    "algo": "SHA1",
+                    "digits": 5,
+                    "period": 30
+                }
+            }
+        ]
+    }
+}

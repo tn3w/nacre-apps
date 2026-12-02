@@ -9,6 +9,8 @@ libsignal = "0.108.6"
 tor-android = "0.4.9.14"
 desugar = "2.1.5"
 iptproxy = "5.9.0"
+junit = "4.13.2"
+json = "20240303"
 
 [libraries]
 camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
@@ -22,6 +24,8 @@ iptproxy = { module = "com.netzarchitekten:IPtProxy", version.ref = "iptproxy" }
 desugar = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }
 tor-android = { module = "info.guardianproject:tor-android", version.ref = "tor-android" }
 zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
+junit = { module = "junit:junit", version.ref = "junit" }
+json = { module = "org.json:json", version.ref = "json" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
