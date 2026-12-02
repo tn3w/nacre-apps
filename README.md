@@ -226,22 +226,3 @@ Minimal, private system apps for a GrapheneOS-like Android ROM. No Google, no ne
   </a>
 </p>
 
-<br>
-
-<p align="center"><b>Third-party apps</b></p>
-
-<p align="center">Tap on the phone to add each app to <a href="https://github.com/ImranR98/Obtainium">Obtainium</a> for verified auto-updates.</p>
-
-<p align="center">
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22ch.protonvpn.android.reproducible%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FProtonVPN%2Fandroid-app%22%2C%22author%22%3A%22ProtonVPN%22%2C%22name%22%3A%22Proton%20VPN%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%20%5C%22openSource%5C%22%7D%22%7D">Proton VPN</a>
-  ·
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/ProtonMail/android-mail">Proton Mail</a>
-  ·
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://f-droid.org/packages/org.mozilla.fennec_fdroid">Fennec</a>
-  ·
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.whatsapp%22%2C%22url%22%3A%22https%3A%2F%2Fwww.whatsapp.com%2Fandroid%2Fcurrent%2FWhatsApp.apk%22%2C%22author%22%3A%22WhatsApp%20LLC%22%2C%22name%22%3A%22WhatsApp%22%2C%22additionalSettings%22%3A%22%7B%5C%22requestHeader%5C%22%3A%20%5B%5D%7D%22%2C%22overrideSource%22%3A%22DirectAPKLink%22%7D">WhatsApp</a>
-  ·
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://apkpure.com/vr-banking/de.fiduciagad.banking.vr">VR Banking</a>
-  ·
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://apkpure.com/vr-securego-plus/de.fiduciagad.securego.vr">VR SecureGo plus</a>
-</p>
