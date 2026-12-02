@@ -25,6 +25,15 @@ class NacreAppPlugin : Plugin<Project> {
                 versionName = "1.0"
             }
             buildFeatures.compose = true
+
+            val keystore = System.getenv("KEYSTORE_FILE") ?: return@configure
+            signingConfigs.create("release") {
+                storeFile = project.file(keystore)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+            buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
         }
 
         project.dependencies { "implementation"(project(":core")) }
