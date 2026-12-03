@@ -7,6 +7,7 @@ dependencies {
     implementation(libs.zxing)
     implementation(libs.kotpass)
     implementation(libs.credentials)
+    implementation(libs.fragment)
     testImplementation(libs.junit)
     testImplementation(libs.json)
 }
