@@ -155,6 +155,9 @@ fun Transfers(entries: List<Entry>) {
     var job by remember { mutableStateOf<Job?>(null) }
     var rememberPassword by remember { mutableStateOf(true) }
     var pending by remember { mutableStateOf<List<Entry>?>(null) }
+    var plaintext by remember { mutableStateOf(false) }
+    var warnPlaintext by remember { mutableStateOf(false) }
+    var checked by remember { mutableStateOf<Uri?>(null) }
     val savedPassword = Store.vault.collectAsState().value?.keePassPassword.orEmpty()
 
     fun show(message: String?) =
@@ -186,6 +189,33 @@ fun Transfers(entries: List<Entry>) {
         }.onFailure { show(importError(it)) }
     }
 
+    fun importXml(uri: Uri) = scope.launch {
+        val result = inBackground {
+            KeePassXml.parse(requireNotNull(read(context, uri, MAX_XML_BYTES)))
+        }
+        job = null
+        result.onSuccess {
+            plaintext = true
+            added(it)
+        }.onFailure { show(importError(it)) }
+    }
+
+    fun closeImport() {
+        pending = null
+        warnPlaintext = plaintext
+        plaintext = false
+    }
+
+    LaunchedEffect(results[Pick.KeePass]) {
+        val uri = results[Pick.KeePass] ?: return@LaunchedEffect
+        val head = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readNBytes(64) }
+        }.getOrNull() ?: ByteArray(0)
+        if (!KeePassXml.isXml(head)) return@LaunchedEffect run { checked = uri }
+        results.remove(Pick.KeePass)
+        job = importXml(uri)
+    }
+
     LaunchedEffect(results[Pick.Aegis]) {
         val uri = results.remove(Pick.Aegis) ?: return@LaunchedEffect
         val json = read(context, uri, MAX_IMPORT_BYTES)?.decodeToString()
@@ -204,17 +234,29 @@ fun Transfers(entries: List<Entry>) {
     pending?.let { imported ->
         val replaced = Store.vault.collectAsState().value?.replacedBy(imported) ?: 0
         AlertDialog(
-            onDismissRequest = { pending = null },
+            onDismissRequest = ::closeImport,
             title = { Text("Import ${imported.size} entries?") },
             text = { Text("$replaced existing entries will be replaced.") },
             confirmButton = {
                 TextButton({
-                    pending = null
+                    closeImport()
                     Store.add(imported)
                     show("Imported ${imported.size}")
                 }) { Text("Import") }
             },
-            dismissButton = { TextButton({ pending = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(::closeImport) { Text("Cancel") } }
+        )
+    }
+
+    if (warnPlaintext) {
+        AlertDialog(
+            onDismissRequest = { warnPlaintext = false },
+            title = { Text("Delete the XML file") },
+            text = {
+                Text("The KeePass XML export holds all your passwords unencrypted. " +
+                    "Delete it from your device and any cloud storage now.")
+            },
+            confirmButton = { TextButton({ warnPlaintext = false }) { Text("OK") } }
         )
     }
 
@@ -225,7 +267,7 @@ fun Transfers(entries: List<Entry>) {
         }
     }
 
-    results[Pick.KeePass]?.let { uri ->
+    results[Pick.KeePass]?.takeIf { it == checked }?.let { uri ->
         PasswordDialog(
             "KeePass database",
             onDismiss = { results.clear() },

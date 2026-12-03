@@ -22,9 +22,12 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.UUID
 import java.util.zip.GZIPInputStream
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
 import app.keemobile.kotpass.models.Entry as KeePassEntry
 import app.keemobile.kotpass.models.Group as KeePassGroup
 
@@ -36,7 +39,7 @@ const val EXPORT_ITERATIONS = 10UL
 
 private const val MAX_MEMORY = 268_435_456UL
 private const val MAX_INFLATED_BYTES = 64L shl 20
-private const val MAX_XML_BYTES = 16L shl 20
+const val MAX_XML_BYTES = 16 shl 20
 private const val MAX_ITERATIONS = 100UL
 private const val MAX_PARALLELISM = 64U
 private const val MAX_AES_ROUNDS = 50_000_000UL
@@ -68,7 +71,7 @@ private open class LimitedInputStream(input: InputStream, private val limit: Lon
 }
 
 private class XmlGuardStream(input: InputStream) :
-    LimitedInputStream(input, MAX_XML_BYTES) {
+    LimitedInputStream(input, MAX_XML_BYTES.toLong()) {
     private var window = 0
 
     override fun inspect(bytes: ByteArray) {
@@ -193,18 +196,7 @@ object KeePass {
 
     private fun entry(entry: KeePassEntry, group: String): Entry {
         val fields = entry.fields.entries.associate { it.key to it.value.content }
-        val title = fields[BasicField.Title()].orEmpty()
-        val username = fields[BasicField.UserName()].orEmpty()
-        return Entry(
-            id = entry.uuid.toString(),
-            title = title,
-            username = username,
-            password = fields[BasicField.Password()].orEmpty(),
-            url = fields[BasicField.Url()].orEmpty(),
-            notes = fields[BasicField.Notes()].orEmpty(),
-            group = group,
-            otp = parseOtp(fields, title, username)
-        )
+        return entryOf(entry.uuid, fields, group)
     }
 
     private fun keePassEntry(entry: Entry): KeePassEntry {
@@ -224,6 +216,86 @@ object KeePass {
 
     private fun protected(value: String) =
         EntryValue.Encrypted(EncryptedValue.fromString(value))
+}
+
+private fun entryOf(id: UUID, fields: Map<String, String>, group: String): Entry {
+    val title = fields[BasicField.Title()].orEmpty()
+    val username = fields[BasicField.UserName()].orEmpty()
+    return Entry(
+        id = id.toString(),
+        title = title,
+        username = username,
+        password = fields[BasicField.Password()].orEmpty(),
+        url = fields[BasicField.Url()].orEmpty(),
+        notes = fields[BasicField.Notes()].orEmpty(),
+        group = group,
+        otp = parseOtp(fields, title, username)
+    )
+}
+
+object KeePassXml {
+    private const val MAX_ENTRIES = 50_000
+    private const val MAX_FIELD_CHARS = 1 shl 20
+    private const val MAX_DEPTH = 64
+
+    fun isXml(bytes: ByteArray): Boolean {
+        val start = bytes.copyOf(minOf(bytes.size, 64)).decodeToString()
+            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        return start.startsWith("<?xml") || start.startsWith("<KeePassFile")
+    }
+
+    fun parse(bytes: ByteArray): List<Entry> {
+        if (bytes.size > MAX_XML_BYTES) throw DatabaseTooLargeException()
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.isExpandEntityReferences = false
+        val input = XmlGuardStream(bytes.inputStream())
+        val document = factory.newDocumentBuilder().parse(input)
+        val file = document.documentElement
+        require(file.tagName == "KeePassFile")
+
+        val bin = file.child("Meta")?.child("RecycleBinUUID")?.textContent
+        val root = file.child("Root")?.child("Group") ?: return emptyList()
+        val entries = entries(root, "", bin, 0)
+        if (entries.size > MAX_ENTRIES) throw DatabaseTooLargeException()
+        return entries
+    }
+
+    private fun entries(
+        group: Element,
+        name: String,
+        bin: String?,
+        depth: Int
+    ): List<Entry> {
+        if (depth > MAX_DEPTH) throw DatabaseTooLargeException()
+        val children = group.children("Group").filter {
+            bin == null || it.child("UUID")?.textContent != bin
+        }
+        return group.children("Entry").map { entry(it, name) } + children.flatMap {
+            entries(it, it.child("Name")?.textContent.orEmpty(), bin, depth + 1)
+        }
+    }
+
+    private fun entry(element: Element, group: String): Entry {
+        val fields = element.children("String").associate { field ->
+            val value = field.child("Value")?.textContent.orEmpty()
+            if (value.length > MAX_FIELD_CHARS) throw DatabaseTooLargeException()
+            field.child("Key")?.textContent.orEmpty() to value
+        }
+        return entryOf(uuid(element.child("UUID")?.textContent), fields, group)
+    }
+
+    private fun uuid(text: String?): UUID {
+        val bytes = runCatching { Base64.getDecoder().decode(text.orEmpty()) }.getOrNull()
+        if (bytes?.size != 16) return UUID.randomUUID()
+        val buffer = ByteBuffer.wrap(bytes)
+        return UUID(buffer.long, buffer.long)
+    }
+
+    private fun Element.children(name: String) = List(childNodes.length, childNodes::item)
+        .filterIsInstance<Element>()
+        .filter { it.tagName == name }
+
+    private fun Element.child(name: String) = children(name).firstOrNull()
 }
 
 fun parseOtp(

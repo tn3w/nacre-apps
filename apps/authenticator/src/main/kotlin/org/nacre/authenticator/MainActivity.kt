@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -45,8 +46,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,6 +84,14 @@ import kotlinx.coroutines.withContext
 import org.nacre.core.NacreTheme
 
 enum class Page { Entries, Details, Edit, Add, Scan }
+
+enum class Tab(val label: String, val icon: Int, val includes: (Entry) -> Boolean) {
+    Codes("Codes", R.drawable.ic_codes, { it.otp != null }),
+    Passwords("Passwords", R.drawable.ic_key, { entry ->
+        listOf(entry.username, entry.password, entry.url, entry.notes)
+            .any(String::isNotBlank)
+    })
+}
 
 enum class Pick { Aegis, KeePass, KeyFile, Export }
 
@@ -232,6 +244,7 @@ fun AuthenticatorApp() {
     val entries = vault?.entries.orEmpty()
     var page by rememberSaveable { mutableStateOf(Page.Entries) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Codes) }
     val entry = entries.firstOrNull { it.id == selected }
     val done = { page = Page.Entries }
     val back = { page = if (page == Page.Scan) Page.Add else Page.Entries }
@@ -254,8 +267,10 @@ fun AuthenticatorApp() {
             open(Page.Edit, entry.id)
         }
         else -> EntriesScreen(
-            entries,
-            onAdd = { page = Page.Add },
+            tab,
+            entries.filter(tab.includes),
+            onTab = { tab = it },
+            onAdd = { if (tab == Tab.Codes) page = Page.Add else open(Page.Edit) },
             onOpen = { open(Page.Details, it.id) }
         )
     }
@@ -286,12 +301,43 @@ fun Notices() {
 }
 
 @Composable
-fun EntriesScreen(entries: List<Entry>, onAdd: () -> Unit, onOpen: (Entry) -> Unit) {
+fun EntriesScreen(
+    tab: Tab,
+    entries: List<Entry>,
+    onTab: (Tab) -> Unit,
+    onAdd: () -> Unit,
+    onOpen: (Entry) -> Unit
+) = Scaffold(
+    bottomBar = {
+        NavigationBar {
+            Tab.entries.forEach {
+                NavigationBarItem(
+                    selected = tab == it,
+                    onClick = { onTab(it) },
+                    icon = { Icon(painterResource(it.icon), null) },
+                    label = { Text(it.label) }
+                )
+            }
+        }
+    }
+) { padding ->
+    Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
+        EntryList(tab, entries, onAdd, onOpen)
+    }
+}
+
+@Composable
+private fun EntryList(
+    tab: Tab,
+    entries: List<Entry>,
+    onAdd: () -> Unit,
+    onOpen: (Entry) -> Unit
+) {
     val seconds = rememberSeconds()
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable(tab) { mutableStateOf("") }
     val shown = entries.filter { it.matches(query) }
 
-    Page("Authenticator", actions = {
+    Page(tab.label, actions = {
         val idle = entries.isNotEmpty() && !backgroundBusy
         TextButton({ Picker.launch(Pick.Export) }, enabled = idle) {
             Text("Export")
@@ -315,7 +361,7 @@ fun EntriesScreen(entries: List<Entry>, onAdd: () -> Unit, onOpen: (Entry) -> Un
         }
         LazyColumn(Modifier.fillMaxSize()) {
             items(shown, key = { it.id }) { entry ->
-                EntryRow(entry, seconds) { onOpen(entry) }
+                EntryRow(entry, seconds.takeIf { tab == Tab.Codes }) { onOpen(entry) }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
             }
         }
@@ -323,14 +369,15 @@ fun EntriesScreen(entries: List<Entry>, onAdd: () -> Unit, onOpen: (Entry) -> Un
 }
 
 @Composable
-fun EntryRow(entry: Entry, seconds: Long, onClick: () -> Unit) {
+fun EntryRow(entry: Entry, seconds: Long?, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(24.dp, 12.dp)) {
         Text(entry.label, style = MaterialTheme.typography.titleMedium)
         val subtitle = listOf(entry.username, entry.group).filter { it.isNotBlank() }
         if (subtitle.isNotEmpty()) {
             Text(subtitle.joinToString(" · "), color = MaterialTheme.colorScheme.outline)
         }
-        entry.otp?.let { CodeRow(entry, it, seconds) }
+        val token = entry.otp ?: return@Column
+        seconds?.let { CodeRow(entry, token, it) }
     }
 }
 

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<KeePassFile>
+	<Meta>
+		<Generator>KeePassXC</Generator>
+		<DatabaseName>Passwords</DatabaseName>
+		<RecycleBinEnabled>True</RecycleBinEnabled>
+		<RecycleBinUUID>mZmZmZmZmZmZmZmZmZmZmQ==</RecycleBinUUID>
+		<CustomData/>
+	</Meta>
+	<Root>
+		<Group>
+			<UUID>AAAAAAAAAAAAAAAAAAAAAQ==</UUID>
+			<Name>Root</Name>
+			<Entry>
+				<UUID>ERERERERERERERERERERAQ==</UUID>
+				<String>
+					<Key>Title</Key>
+					<Value>Mail</Value>
+				</String>
+				<String>
+					<Key>UserName</Key>
+					<Value>alice@example.com</Value>
+				</String>
+				<String>
+					<Key>Password</Key>
+					<Value ProtectInMemory="True">correct horse</Value>
+				</String>
+				<String>
+					<Key>URL</Key>
+					<Value>https://mail.example.com</Value>
+				</String>
+				<String>
+					<Key>Notes</Key>
+					<Value>line one
+line two</Value>
+				</String>
+				<String>
+					<Key>otp</Key>
+					<Value ProtectInMemory="True">otpauth://totp/Mail:alice?secret=JBSWY3DPEHPK3PXP&amp;period=30&amp;digits=6&amp;issuer=Mail</Value>
+				</String>
+				<History>
+					<Entry>
+						<UUID>ERERERERERERERERERERAQ==</UUID>
+						<String>
+							<Key>Title</Key>
+							<Value>Old mail</Value>
+						</String>
+					</Entry>
+				</History>
+			</Entry>
+			<Group>
+				<UUID>AAAAAAAAAAAAAAAAAAAAAg==</UUID>
+				<Name>Work</Name>
+				<Group>
+					<UUID>AAAAAAAAAAAAAAAAAAAAAw==</UUID>
+					<Name>Servers</Name>
+					<Entry>
+						<UUID>IiIiIiIiIiIiIiIiIiIiAg==</UUID>
+						<String>
+							<Key>Title</Key>
+							<Value>VPN</Value>
+						</String>
+						<String>
+							<Key>UserName</Key>
+							<Value>bob</Value>
+						</String>
+						<String>
+							<Key>Password</Key>
+							<Value Protected="True">s3cret</Value>
+						</String>
+						<String>
+							<Key>TimeOtp-Secret-Base32</Key>
+							<Value>GEZDGNBVGY3TQOJQ</Value>
+						</String>
+						<String>
+							<Key>TimeOtp-Length</Key>
+							<Value>8</Value>
+						</String>
+					</Entry>
+				</Group>
+			</Group>
+			<Group>
+				<UUID>mZmZmZmZmZmZmZmZmZmZmQ==</UUID>
+				<Name>Recycle Bin</Name>
+				<Entry>
+					<UUID>MzMzMzMzMzMzMzMzMzMzAw==</UUID>
+					<String>
+						<Key>Title</Key>
+						<Value>Deleted</Value>
+					</String>
+				</Entry>
+			</Group>
+		</Group>
+		<DeletedObjects/>
+	</Root>
+</KeePassFile>
