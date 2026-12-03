@@ -88,7 +88,7 @@ enum class Page { Entries, Details, Edit, Add, Scan }
 enum class Tab(val label: String, val icon: Int, val includes: (Entry) -> Boolean) {
     Codes("Codes", R.drawable.ic_codes, { it.otp != null }),
     Passwords("Passwords", R.drawable.ic_key, { entry ->
-        listOf(entry.username, entry.password, entry.url, entry.notes)
+        listOf(entry.password, entry.url, entry.notes)
             .any(String::isNotBlank)
     })
 }
