@@ -49,7 +49,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 
-private const val SHORT_LABEL = 10
+private const val SHORT_LABEL = 12
 private val FILLER_WORDS = setOf("app", "plus", "mobile", "for", "android", "the")
 private val SEPARATORS = Regex("\\s+[-:|&(].*$")
 private val NON_ALPHANUMERIC = Regex("[^a-z0-9]")
