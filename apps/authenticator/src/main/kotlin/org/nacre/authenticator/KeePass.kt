@@ -206,7 +206,8 @@ object KeePass {
             BasicField.Password() to entry.password,
             BasicField.Url() to entry.url,
             BasicField.Notes() to entry.notes
-        ) + entry.otp?.let(::otpFields).orEmpty()
+        ) + entry.otp?.let(::otpFields).orEmpty() +
+            entry.passkey?.let(::passkeyFields).orEmpty()
         val values = fields.associate { (key, value) ->
             val visible = key in listOf(BasicField.Title(), BasicField.Url())
             key to if (visible) EntryValue.Plain(value) else protected(value)
@@ -229,7 +230,8 @@ private fun entryOf(id: UUID, fields: Map<String, String>, group: String): Entry
         url = fields[BasicField.Url()].orEmpty(),
         notes = fields[BasicField.Notes()].orEmpty(),
         group = group,
-        otp = parseOtp(fields, title, username)
+        otp = parseOtp(fields, title, username),
+        passkey = passkeyOf(fields)
     )
 }
 

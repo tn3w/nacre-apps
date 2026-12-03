@@ -1,9 +1,11 @@
 package org.nacre.authenticator
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import android.hardware.biometrics.BiometricPrompt
@@ -16,7 +18,9 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.provider.Settings
 import android.view.WindowManager
+import android.view.autofill.AutofillManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -88,7 +92,7 @@ enum class Page { Entries, Details, Edit, Add, Scan }
 enum class Tab(val label: String, val icon: Int, val includes: (Entry) -> Boolean) {
     Codes("Codes", R.drawable.ic_codes, { it.otp != null }),
     Passwords("Passwords", R.drawable.ic_key, { entry ->
-        listOf(entry.password, entry.url, entry.notes)
+        entry.passkey != null || listOf(entry.password, entry.url, entry.notes)
             .any(String::isNotBlank)
     })
 }
@@ -181,39 +185,37 @@ class MainActivity : ComponentActivity() {
     private fun authenticate() {
         if (authenticating) return
         lockMessage = ""
-        val cipher = try {
-            Store.unlockCipher()
-        } catch (error: Exception) {
-            lockMessage = unlockError(error)
-            return
-        }
-
         authenticating = true
-        BiometricPrompt.Builder(this)
-            .setTitle("Unlock Authenticator")
-            .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
-            .build()
-            .authenticate(
-                CryptoObject(cipher),
-                CancellationSignal(),
-                mainExecutor,
-                callback
-            )
+        unlockVault { error ->
+            authenticating = false
+            lockMessage = error.orEmpty()
+        }
+    }
+}
+
+fun Activity.unlockVault(onResult: (error: String?) -> Unit) {
+    val cipher = try {
+        Store.unlockCipher()
+    } catch (error: Exception) {
+        return onResult(unlockError(error))
     }
 
-    private val callback = object : BiometricPrompt.AuthenticationCallback() {
+    val callback = object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: AuthenticationResult) {
-            authenticating = false
-            val cipher = result.cryptoObject?.cipher ?: return
-            runCatching { Store.unlock(cipher) }
-                .onFailure { lockMessage = unlockError(it) }
+            val authorized = result.cryptoObject?.cipher
+                ?: return onResult("The vault could not be opened.")
+            val error = runCatching { Store.unlock(authorized) }.exceptionOrNull()
+            onResult(error?.let(::unlockError))
         }
 
-        override fun onAuthenticationError(code: Int, message: CharSequence) {
-            authenticating = false
-            lockMessage = message.toString()
-        }
+        override fun onAuthenticationError(code: Int, message: CharSequence) =
+            onResult(message.toString())
     }
+    BiometricPrompt.Builder(this)
+        .setTitle("Unlock Authenticator")
+        .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
+        .build()
+        .authenticate(CryptoObject(cipher), CancellationSignal(), mainExecutor, callback)
 }
 
 private fun unlockError(error: Throwable) = when (error) {
@@ -353,6 +355,7 @@ private fun EntryList(
             label = { Text("Search") },
             singleLine = true
         )
+        if (tab == Tab.Passwords) ProviderSettings()
         if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize(), Alignment.Center) {
                 Text("No entries", color = MaterialTheme.colorScheme.outline)
@@ -361,8 +364,62 @@ private fun EntryList(
         }
         LazyColumn(Modifier.fillMaxSize()) {
             items(shown, key = { it.id }) { entry ->
-                EntryRow(entry, seconds.takeIf { tab == Tab.Codes }) { onOpen(entry) }
+                if (tab == Tab.Codes) {
+                    EntryRow(entry, seconds) { onOpen(entry) }
+                } else {
+                    PasswordRow(entry) { onOpen(entry) }
+                }
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun ProviderSettings() {
+    val context = LocalContext.current
+    val autofill = context.getSystemService(AutofillManager::class.java)
+    val uri = Uri.fromParts("package", context.packageName, null)
+    Row(Modifier.padding(horizontal = 16.dp)) {
+        if (!autofill.hasEnabledAutofillServices()) {
+            val action = Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE
+            TextButton({ context.startActivity(Intent(action, uri)) }) {
+                Text("Enable autofill")
+            }
+        }
+        TextButton({
+            context.startActivity(Intent(Settings.ACTION_CREDENTIAL_PROVIDER, uri))
+        }) { Text("Enable passkeys") }
+    }
+}
+
+@Composable
+fun PasswordRow(entry: Entry, onClick: () -> Unit) {
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(24.dp, 8.dp, 8.dp, 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            val badge = if (entry.passkey != null) " · Passkey" else ""
+            Text(entry.label + badge, style = MaterialTheme.typography.titleMedium)
+            val place = hostOf(entry.url) ?: entry.group
+            val subtitle = listOf(entry.username, place).filter { it.isNotBlank() }
+            if (subtitle.isNotEmpty()) {
+                val color = MaterialTheme.colorScheme.outline
+                Text(subtitle.joinToString(" · "), color = color)
+            }
+        }
+        if (entry.username.isNotEmpty()) {
+            IconButton({ copy(context, "Username", entry.username) }) {
+                Icon(painterResource(R.drawable.ic_person), "Copy username")
+            }
+        }
+        if (entry.password.isNotEmpty()) {
+            IconButton({ copy(context, "Password", entry.password) }) {
+                Icon(painterResource(R.drawable.ic_key), "Copy password")
             }
         }
     }

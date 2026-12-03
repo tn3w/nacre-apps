@@ -52,6 +52,7 @@ fun DetailsScreen(entry: Entry, onBack: () -> Unit, onEdit: () -> Unit) {
             }
             Detail("URL", entry.url)
             Detail("Group", entry.group)
+            Detail("Passkey for", entry.passkey?.rpId.orEmpty())
             Detail("Notes", entry.notes)
             entry.otp?.let { CodeRow(entry, it, rememberSeconds()) }
         }
@@ -139,8 +140,12 @@ fun EditScreen(entry: Entry, onDone: () -> Unit) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 trailingIcon = { RevealButton(revealed) { revealed = !revealed } }
             )
-            OutlinedButton({ generating = true }, Modifier.fillMaxWidth()) {
-                Text("Generate password")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({
+                    password = generatePassword(20, CHARACTER_CLASSES.keys)
+                    revealed = true
+                }, Modifier.weight(1f)) { Text("Generate password") }
+                TextButton({ generating = true }) { Text("Options") }
             }
             Field("URL", url, KeyboardType.Uri) { url = it }
             Field("Group", group) { group = it }

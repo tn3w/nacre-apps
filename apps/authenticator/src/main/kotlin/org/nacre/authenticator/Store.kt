@@ -108,6 +108,13 @@ object Store {
         put(entry.copy(otp = token.copy(counter = token.counter + 1)))
     }
 
+    fun saveLogin(
+        target: Target,
+        username: String,
+        password: String,
+        replace: Boolean = true
+    ) = update { it.withLogin(target, username, password, replace) }
+
     fun setKeePassPassword(password: String?) =
         update { it.copy(keePassPassword = password) }
 

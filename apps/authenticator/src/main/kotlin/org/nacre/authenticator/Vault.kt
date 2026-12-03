@@ -13,7 +13,8 @@ data class Entry(
     val url: String = "",
     val notes: String = "",
     val group: String = "",
-    val otp: Token? = null
+    val otp: Token? = null,
+    val passkey: Passkey? = null
 ) {
     val label get() = title.ifBlank { otp?.label.orEmpty() }.ifBlank { "Unnamed" }
 
@@ -82,6 +83,7 @@ private fun entryJson(entry: Entry) = JSONObject()
     .put("notes", entry.notes)
     .put("group", entry.group)
     .put("otp", entry.otp?.uri())
+    .put("passkey", entry.passkey?.let { JSONObject(passkeyFields(it).toMap()) })
 
 private fun entry(json: JSONObject) = Entry(
     id = json.getString("id"),
@@ -91,7 +93,10 @@ private fun entry(json: JSONObject) = Entry(
     url = json.optString("url"),
     notes = json.optString("notes"),
     group = json.optString("group"),
-    otp = parseUri(json.optString("otp"))
+    otp = parseUri(json.optString("otp")),
+    passkey = json.optJSONObject("passkey")?.let { passkey ->
+        passkeyOf(passkey.keys().asSequence().associateWith(passkey::getString))
+    }
 )
 
 val CHARACTER_CLASSES = mapOf(
