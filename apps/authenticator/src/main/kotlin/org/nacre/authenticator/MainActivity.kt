@@ -1,5 +1,7 @@
 package org.nacre.authenticator
 
+import android.content.ComponentName
+import android.credentials.CredentialManager
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
@@ -379,6 +381,8 @@ private fun EntryList(
 fun ProviderSettings() {
     val context = LocalContext.current
     val autofill = context.getSystemService(AutofillManager::class.java)
+    val credentials = context.getSystemService(CredentialManager::class.java)
+    val provider = ComponentName(context, PasskeyProviderService::class.java)
     val uri = Uri.fromParts("package", context.packageName, null)
     Row(Modifier.padding(horizontal = 16.dp)) {
         if (!autofill.hasEnabledAutofillServices()) {
@@ -387,9 +391,11 @@ fun ProviderSettings() {
                 Text("Enable autofill")
             }
         }
-        TextButton({
-            context.startActivity(Intent(Settings.ACTION_CREDENTIAL_PROVIDER, uri))
-        }) { Text("Enable passkeys") }
+        if (!credentials.isEnabledCredentialProviderService(provider)) {
+            TextButton({
+                context.startActivity(Intent(Settings.ACTION_CREDENTIAL_PROVIDER, uri))
+            }) { Text("Enable passkeys") }
+        }
     }
 }
 
