@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,53 +49,41 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 
-private val CHROME_ICONS = mapOf(
-    "org.mozilla.fennec_fdroid" to R.drawable.icon_fennec,
-    "com.android.documentsui" to R.drawable.icon_files,
-    "dev.imranr.obtainium.fdroid" to R.drawable.icon_obtainium,
-    "ch.protonmail.android" to R.drawable.icon_protonmail,
-    "ch.protonvpn.android.reproducible" to R.drawable.icon_protonvpn,
-    "com.android.settings" to R.drawable.icon_settings,
-    "com.whatsapp" to R.drawable.icon_whatsapp,
-    "de.fiduciagad.banking.vr" to R.drawable.icon_vrbanking,
-    "de.fiduciagad.securego.vr" to R.drawable.icon_securego,
-)
-
-private val SHORT_LABELS = mapOf(
-    "de.fiduciagad.banking.vr" to "VR Banking",
-    "de.fiduciagad.securego.vr" to "SecureGo",
-)
-
-private val ORDER = listOf(
-    "org.nacre.phone",
-    "org.nacre.messages",
-    "com.whatsapp",
-    "ch.protonmail.android",
-    "org.mozilla.fennec_fdroid",
-    "org.nacre.camera",
-    "org.nacre.gallery",
-    "org.nacre.clock",
-    "com.android.documentsui",
-    "dev.imranr.obtainium.fdroid",
-    "de.fiduciagad.banking.vr",
-    "de.fiduciagad.securego.vr",
-    "org.nacre.authenticator",
-    "ch.protonvpn.android.reproducible",
-    "com.android.settings",
-)
+private const val SHORT_LABEL = 10
+private val FILLER_WORDS = setOf("app", "plus", "mobile", "for", "android", "the")
+private val SEPARATORS = Regex("\\s+[-:|&(].*$")
+private val NON_ALPHANUMERIC = Regex("[^a-z0-9]")
 
 private const val WATERLINE = 0.3f
 
-data class App(val label: String, val component: ComponentName, val icon: ImageBitmap)
+data class App(
+    val label: String,
+    val component: ComponentName,
+    val icon: ImageBitmap,
+    val category: Int,
+) {
+    val key: String get() = component.flattenToString()
+}
+
+fun shortLabel(label: String): String {
+    var words = label.replace(SEPARATORS, "").split(" ").filter(String::isNotBlank)
+    while (words.joinToString(" ").length > SHORT_LABEL && words.size > 1) {
+        val filler = words.lastOrNull { it.lowercase() in FILLER_WORDS }
+        val acronym = words.first().takeIf { it.length <= 3 && it == it.uppercase() }
+        words = words - (filler ?: acronym ?: words.last())
+    }
+    return words.joinToString(" ").ifEmpty { label }
+}
 
 class MainActivity : ComponentActivity() {
     private var apps by mutableStateOf(emptyList<App>())
+    private val preferences by lazy { getSharedPreferences("home", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         onBackPressedDispatcher.addCallback(this) {}
-        setContent { Home(apps, ::open, ::showInfo) }
+        setContent { Home(apps, ::open, ::showInfo, ::move) }
     }
 
     override fun onResume() {
@@ -103,23 +93,48 @@ class MainActivity : ComponentActivity() {
 
     private fun loadApps(): List<App> {
         val launchable = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return packageManager.queryIntentActivities(launchable, 0).map { info ->
+        val found = packageManager.queryIntentActivities(launchable, 0).map { info ->
             val activity = info.activityInfo
-            val chrome = CHROME_ICONS[activity.packageName]?.let(::getDrawable)
-            val icon = chrome ?: info.loadIcon(packageManager)
-            val label = SHORT_LABELS[activity.packageName]
-                ?: info.loadLabel(packageManager)
+            val label = shortLabel(info.loadLabel(packageManager).toString())
+            val icon = chromeIcon(label, activity.packageName)?.let(::getDrawable)
+                ?: info.loadIcon(packageManager)
             App(
-                label.toString(),
+                label,
                 ComponentName(activity.packageName, activity.name),
                 icon.toBitmap(144, 144).asImageBitmap(),
+                activity.applicationInfo.category,
             )
-        }.sortedWith(compareBy({ rank(it) }, { it.label.lowercase() }))
+        }
+        val saved = savedOrder()
+        val byPurpose = compareBy<App>({ purpose(it) }, { it.label.lowercase() })
+        val unsorted = found.sortedWith(byPurpose)
+        return unsorted.sortedBy { app ->
+            saved.indexOf(app.key).takeIf { it >= 0 } ?: Int.MAX_VALUE
+        }
     }
 
-    private fun rank(app: App): Int {
-        val index = ORDER.indexOf(app.component.packageName)
-        return if (index == -1) ORDER.size else index
+    private fun chromeIcon(label: String, packageName: String): Int? {
+        val candidates = listOf(label.lowercase().replace(NON_ALPHANUMERIC, "")) +
+            packageName.split('.', '_').reversed()
+        return candidates.firstNotNullOfOrNull { name ->
+            resources.getIdentifier("icon_$name", "drawable", this.packageName)
+                .takeIf { it != 0 }
+        }
+    }
+
+    private fun purpose(app: App) =
+        if (app.category < 0) Int.MAX_VALUE else app.category
+
+    private fun savedOrder() =
+        preferences.getString("order", "").orEmpty().split(",").filter(String::isNotBlank)
+
+    private fun move(app: App, offset: Int) {
+        val keys = apps.map(App::key).toMutableList()
+        val from = keys.indexOf(app.key)
+        val to = (from + offset).coerceIn(0, keys.lastIndex)
+        keys.add(to, keys.removeAt(from))
+        preferences.edit().putString("order", keys.joinToString(",")).apply()
+        apps = loadApps()
     }
 
     private fun open(app: App) {
@@ -138,13 +153,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun Home(apps: List<App>, onOpen: (App) -> Unit, onInfo: (App) -> Unit) {
+fun Home(
+    apps: List<App>,
+    onOpen: (App) -> Unit,
+    onInfo: (App) -> Unit,
+    onMove: (App, Int) -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Clock(Modifier.align(Alignment.TopCenter).padding(top = maxHeight * 0.26f))
         AppGrid(
             apps,
             onOpen,
             onInfo,
+            onMove,
             Modifier
                 .align(Alignment.BottomCenter)
                 .heightIn(max = maxHeight * WATERLINE)
@@ -180,6 +201,7 @@ fun AppGrid(
     apps: List<App>,
     onOpen: (App) -> Unit,
     onInfo: (App) -> Unit,
+    onMove: (App, Int) -> Unit,
     modifier: Modifier,
 ) {
     LazyVerticalGrid(
@@ -187,18 +209,24 @@ fun AppGrid(
         modifier.fillMaxWidth().padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom),
     ) {
-        items(apps, key = { it.component.flattenToString() }) { app ->
-            AppIcon(app, { onOpen(app) }, { onInfo(app) })
+        items(apps, key = App::key) { app ->
+            AppIcon(app, { onOpen(app) }) { AppMenu(app, it, onInfo, onMove) }
         }
     }
 }
 
 @Composable
-fun AppIcon(app: App, onClick: () -> Unit, onLongClick: () -> Unit) {
+fun AppIcon(
+    app: App,
+    onClick: () -> Unit,
+    menu: @Composable (onDismiss: () -> Unit) -> Unit,
+) {
+    var showMenu by remember { mutableStateOf(false) }
+
     Column(
         Modifier
             .fillMaxWidth()
-            .combinedClickable(onLongClick = onLongClick, onClick = onClick),
+            .combinedClickable(onLongClick = { showMenu = true }, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(app.icon, app.label, Modifier.size(52.dp).clip(CircleShape))
@@ -213,5 +241,31 @@ fun AppIcon(app: App, onClick: () -> Unit, onLongClick: () -> Unit) {
                 .fillMaxWidth()
                 .padding(top = 6.dp, start = 2.dp, end = 2.dp),
         )
+        if (showMenu) menu { showMenu = false }
+    }
+}
+
+@Composable
+fun AppMenu(
+    app: App,
+    onDismiss: () -> Unit,
+    onInfo: (App) -> Unit,
+    onMove: (App, Int) -> Unit,
+) {
+    val actions = listOf(
+        "Move earlier" to { onMove(app, -1) },
+        "Move later" to { onMove(app, 1) },
+        "App info" to { onInfo(app) },
+    )
+    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+        actions.forEach { (title, action) ->
+            DropdownMenuItem(
+                text = { Text(title) },
+                onClick = {
+                    onDismiss()
+                    action()
+                },
+            )
+        }
     }
 }
