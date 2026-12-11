@@ -37,27 +37,38 @@ import com.google.zxing.common.HybridBinarizer
 
 class Scanner(private val onResult: (String) -> Unit) : ImageAnalysis.Analyzer {
     private val reader = MultiFormatReader().apply {
-        setHints(
-            mapOf(
-                DecodeHintType.POSSIBLE_FORMATS to BarcodeFormat.entries,
-                DecodeHintType.TRY_HARDER to true
-            )
-        )
+        setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to FORMATS))
     }
+    private var frame = 0L
 
     override fun analyze(image: ImageProxy) = image.use {
+        if (frame++ % 3 != 0L) return@use
         val plane = it.planes[0]
         val width = plane.rowStride
         val height = it.height
         val bytes = ByteArray(width * height)
         plane.buffer.get(bytes, 0, minOf(bytes.size, plane.buffer.remaining()))
-        val text = decode(bytes, width, height, it.width) ?: decode(
-            rotate(bytes, width, height),
-            height,
-            width,
-            height
-        )
+        val text = if (frame % 2 == 0L) {
+            decode(bytes, width, height, it.width)
+        } else {
+            decode(rotate(bytes, width, height), height, width, height)
+        }
         if (text != null) onResult(text)
+    }
+
+    private companion object {
+        val FORMATS = listOf(
+            BarcodeFormat.QR_CODE,
+            BarcodeFormat.DATA_MATRIX,
+            BarcodeFormat.AZTEC,
+            BarcodeFormat.PDF_417,
+            BarcodeFormat.EAN_13,
+            BarcodeFormat.EAN_8,
+            BarcodeFormat.UPC_A,
+            BarcodeFormat.UPC_E,
+            BarcodeFormat.CODE_128,
+            BarcodeFormat.CODE_39
+        )
     }
 
     private fun decode(bytes: ByteArray, width: Int, height: Int, visible: Int): String? {

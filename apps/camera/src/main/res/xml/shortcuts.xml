@@ -29,7 +29,7 @@
       android:action="android.intent.action.VIEW"
       android:targetClass="org.nacre.camera.MainActivity"
       android:targetPackage="org.nacre.camera">
-      <extra android:name="tab" android:value="Scan" />
+      <extra android:name="tab" android:value="Photo" />
     </intent>
   </shortcut>
   <shortcut

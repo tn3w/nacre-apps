@@ -45,7 +45,7 @@ open class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         launch = launchOf(intent).let {
-            if (secure) it.copy(secure = true, modes = it.modes - Mode.Scan) else it
+            if (secure) it.copy(secure = true) else it
         }
         if (launch.output == Uri.EMPTY) {
             setResult(RESULT_CANCELED)

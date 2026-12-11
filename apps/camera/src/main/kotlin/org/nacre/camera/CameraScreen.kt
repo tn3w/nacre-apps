@@ -208,6 +208,11 @@ private fun Viewfinder(
     }
     var ready by remember { mutableStateOf(false) }
     var scanned by remember { mutableStateOf<String?>(null) }
+    val scanner = remember {
+        Scanner { text ->
+            context.mainExecutor.execute { if (scanned == null) scanned = text }
+        }
+    }
     var histogram by remember { mutableStateOf<IntArray?>(null) }
     var manual by remember { mutableStateOf(Manual()) }
     var ev by remember { mutableIntStateOf(0) }
@@ -247,10 +252,9 @@ private fun Viewfinder(
     ) {
         if (!ready) return@LaunchedEffect
         val main = context.mainExecutor
+        val scans = !launch.secure && !launch.capture && settings.hold != Hold.Video
         val analyzer = when (mode) {
-            Mode.Scan -> Scanner { text ->
-                main.execute { if (scanned == null) scanned = text }
-            }
+            Mode.Photo -> scanner.takeIf { scans }
             Mode.Pro -> Histogram { bins -> main.execute { histogram = bins } }
             Mode.Document -> DocumentFinder { found -> main.execute { corners = found } }
             Mode.Panorama -> panorama
@@ -418,7 +422,7 @@ private fun Viewfinder(
     }
 
     val onShutter by rememberUpdatedState {
-        if (!gallery && review == null && mode != Mode.Scan) press()
+        if (!gallery && review == null) press()
     }
     LaunchedEffect(Unit) { shutter.collect { onShutter() } }
 
@@ -463,7 +467,7 @@ private fun Viewfinder(
                         .fillMaxSize()
                         .pointerInput(mode, manual.focus) {
                             detectTapGestures { offset ->
-                                if (mode == Mode.Scan || manual.focus != null) {
+                                if (manual.focus != null) {
                                     return@detectTapGestures
                                 }
                                 val factory = previewView.meteringPointFactory
@@ -486,7 +490,6 @@ private fun Viewfinder(
                 if (mode == Mode.Pro) {
                     histogram?.let { HistogramView(it, Modifier.padding(12.dp)) }
                 }
-                if (mode == Mode.Scan) ScanFrame()
                 corners?.takeIf { mode == Mode.Document }?.let { DocumentOutline(it) }
                 if (panoramaWidth >= 0) {
                     val hint = when (panoramaWidth) {
@@ -539,7 +542,7 @@ private fun Viewfinder(
                     val range = it.exposureCompensationRange.run { lower..upper }
                     Exposure(ev, range, it.exposureCompensationStep.toFloat())
                 }
-            val quickExposure = mode != Mode.Pro && mode != Mode.Scan
+            val quickExposure = mode != Mode.Pro
             if (exposureShown && exposure != null && quickExposure) {
                 val range = exposure.range.toList()
                 val labels = range.map { "Brightness %+.1f".format(it * exposure.step) }
@@ -555,7 +558,7 @@ private fun Viewfinder(
                 }
             }
             zoom?.let {
-                if (mode != Mode.Scan) ZoomRow(it, angle, camera::zoom, camera::zoomBy)
+                ZoomRow(it, angle, camera::zoom, camera::zoomBy)
             }
             if (launch.modes.size > 1 && !busy) {
                 ModeRow(launch.modes, mode) { modeState.value = it }
@@ -708,7 +711,7 @@ private fun TopBar(
                     }
                 }
                 Mode.Document -> TimerControl(settings, angle)
-                Mode.Panorama, Mode.Scan -> Unit
+                Mode.Panorama -> Unit
             }
         }
         if (capabilities.flash) {
@@ -804,17 +807,6 @@ private fun FocusRing(point: Offset) {
     }
     Canvas(offset.size(60.dp)) {
         drawCircle(Palette.Paper, size.minDimension / 2, style = Stroke(4f))
-    }
-}
-
-@Composable
-private fun ScanFrame() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .size(240.dp)
-                .border(3.dp, Palette.Paper.copy(alpha = 0.8f), RoundedCornerShape(28.dp))
-        )
     }
 }
 
@@ -980,11 +972,8 @@ private fun ShutterRow(
                 .border(4.dp, colors.onBackground, CircleShape)
                 .padding(8.dp)
                 .clip(CircleShape)
-                .background(
-                    if (mode == Mode.Scan) Color.Transparent else colors.onBackground
-                )
+                .background(colors.onBackground)
                 .pointerInput(mode) {
-                    if (mode == Mode.Scan) return@pointerInput
                     detectTapGestures(
                         onTap = { tap() },
                         onLongPress = { holdStart() },
@@ -1000,14 +989,11 @@ private fun ShutterRow(
                 counting -> R.drawable.ic_close
                 recording -> R.drawable.ic_stop
                 mode == Mode.Video -> R.drawable.ic_video
-                mode == Mode.Scan -> R.drawable.ic_scan
                 mode == Mode.Panorama -> R.drawable.ic_ratio
                 else -> null
             }
             icon?.let {
-                val scan = mode == Mode.Scan
-                val tint = if (scan) colors.onBackground else colors.background
-                Icon(painterResource(it), null, Modifier.size(28.dp), tint = tint)
+                Icon(painterResource(it), null, Modifier.size(28.dp), tint = colors.background)
             }
         }
 

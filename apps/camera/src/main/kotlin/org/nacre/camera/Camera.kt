@@ -66,8 +66,7 @@ enum class Mode(val label: String) {
     Video("Video"),
     Pro("Pro"),
     Document("Document"),
-    Panorama("Panorama"),
-    Scan("Scan")
+    Panorama("Panorama")
 }
 
 enum class Balance(val label: String, val mode: Int) {
@@ -250,8 +249,12 @@ class Camera(private val activity: ComponentActivity) {
         if (mode == Mode.Video || quickVideo) {
             useCases += videoCapture(settings, safe).also { videoCapture = it }
         }
-        if (analyzer != null && (!safe || mode in listOf(Mode.Scan, Mode.Panorama))) {
-            val size = if (mode == Mode.Panorama) Size(1920, 1440) else Size(1280, 960)
+        if (analyzer != null && (!safe || mode == Mode.Panorama)) {
+            val size = when (mode) {
+                Mode.Panorama -> Size(1920, 1440)
+                Mode.Photo -> Size(640, 480)
+                else -> Size(1280, 960)
+            }
             val resolution = ResolutionSelector.Builder()
                 .setResolutionStrategy(
                     ResolutionStrategy(
