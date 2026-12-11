@@ -1,6 +1,12 @@
 package org.nacre.authenticator
 
 import android.Manifest
+import android.app.Activity
+import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import android.hardware.biometrics.BiometricPrompt
+import android.hardware.biometrics.BiometricPrompt.AuthenticationResult
+import android.os.CancellationSignal
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.AdvertiseCallback
@@ -9,13 +15,13 @@ import android.bluetooth.le.AdvertiseSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.ParcelUuid
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,7 +60,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -422,9 +430,9 @@ private class Advert(context: Context, payload: ByteArray) : AdvertiseCallback()
     fun stop() = advertiser.stopAdvertising(this)
 }
 
-typealias Ask = suspend (title: String, choices: List<String>) -> Int?
+typealias Verify = suspend (title: String) -> Boolean
 
-class HybridSession(private val context: Context, private val ask: Ask) {
+class HybridSession(private val context: Context, private val verify: Verify) {
     suspend fun run(link: String) = withContext(Dispatchers.IO) {
         val qr = parseHybridQr(link) ?: throw HybridException("Not a passkey QR code.")
         val tunnelId = derive(qr.secret, ByteArray(0), 2, 16)
@@ -492,8 +500,7 @@ class HybridSession(private val context: Context, private val ask: Ask) {
         val excluded = credentialIds(request[5L])
         val existing = webPasskeys().filter { it.rpId == rpId }
         if (existing.any { it.credentialId in excluded }) return status(CREDENTIAL_EXCLUDED)
-        val label = listOf(rpId, username).filter(String::isNotBlank).joinToString(" · ")
-        ask("Save a passkey?", listOf(label)) ?: return status(OPERATION_DENIED)
+        if (!verify("Save passkey for $rpId")) return status(OPERATION_DENIED)
 
         val created = createPasskey(rpId, username, base64Url(userId), "https://$rpId")
         val saved = withContext(Dispatchers.Main) {
@@ -514,10 +521,9 @@ class HybridSession(private val context: Context, private val ask: Ask) {
             it.rpId == rpId && (allowed.isEmpty() || it.credentialId in allowed)
         }
         if (candidates.isEmpty()) return status(NO_CREDENTIALS)
-        val choices = candidates.map { it.username.ifBlank { it.rpId } }
-        val chosen = ask("Sign in to $rpId?", choices) ?: return status(OPERATION_DENIED)
+        if (!verify("Sign in to $rpId")) return status(OPERATION_DENIED)
 
-        val passkey = candidates[chosen]
+        val passkey = candidates.first()
         val (authData, signature) = sign(passkey, clientDataHash)
         val decoder = Base64.getUrlDecoder()
         val credential = mapOf(
@@ -565,16 +571,30 @@ private fun hybridError(context: Context, error: Throwable): String {
     }
 }
 
-private class Question(val title: String, val choices: List<String>) {
-    val answer = CompletableDeferred<Int?>()
-}
+private suspend fun Activity.verifyUser(title: String): Boolean =
+    suspendCancellableCoroutine { continuation ->
+        val signal = CancellationSignal()
+        continuation.invokeOnCancellation { signal.cancel() }
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: AuthenticationResult) =
+                continuation.resume(true)
+
+            override fun onAuthenticationError(code: Int, message: CharSequence) =
+                continuation.resume(false)
+        }
+        BiometricPrompt.Builder(this)
+            .setTitle(title)
+            .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
+            .build()
+            .authenticate(signal, mainExecutor, callback)
+    }
 
 @Composable
 fun HybridScreen(link: String, onDone: () -> Unit) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     var status by remember { mutableStateOf("Allow nearby devices to reach your computer.") }
     var granted by remember { mutableStateOf(false) }
-    var question by remember { mutableStateOf<Question?>(null) }
     val request = rememberLauncherForActivityResult(RequestPermission()) { allowed ->
         if (allowed) granted = true else status = "Nearby devices permission is needed."
     }
@@ -583,11 +603,8 @@ fun HybridScreen(link: String, onDone: () -> Unit) {
     LaunchedEffect(granted) {
         if (!granted) return@LaunchedEffect
         status = "Connecting to your computer…"
-        val session = HybridSession(context) { title, choices ->
-            withContext(Dispatchers.Main) {
-                Question(title, choices).also { question = it }.answer.await()
-                    .also { question = null }
-            }
+        val session = HybridSession(context) { title ->
+            withContext(Dispatchers.Main) { activity?.verifyUser(title) == true }
         }
         status = runCatching { session.run(link) }.fold(
             { "Done. Continue on your computer." },
@@ -604,23 +621,5 @@ fun HybridScreen(link: String, onDone: () -> Unit) {
             Text(status, color = MaterialTheme.colorScheme.outline)
             TextButton(onDone) { Text("Close") }
         }
-    }
-
-    question?.let { asked ->
-        AlertDialog(
-            onDismissRequest = { asked.answer.complete(null) },
-            title = { Text(asked.title) },
-            text = {
-                Column {
-                    asked.choices.forEachIndexed { index, choice ->
-                        TextButton({ asked.answer.complete(index) }) { Text(choice) }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton({ asked.answer.complete(null) }) { Text("Cancel") }
-            }
-        )
     }
 }

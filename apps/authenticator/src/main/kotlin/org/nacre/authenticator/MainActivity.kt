@@ -263,7 +263,9 @@ fun AuthenticatorApp() {
     var tab by rememberSaveable { mutableStateOf(Tab.Codes) }
     val entry = entries.firstOrNull { it.id == selected }
     val done = { page = Page.Entries }
-    val back = { page = if (page == Page.Scan) Page.Add else Page.Entries }
+    val back = {
+        page = if (page == Page.Scan && tab == Tab.Codes) Page.Add else Page.Entries
+    }
     BackHandler(page != Page.Entries, back)
     val passkeyLink by Hybrid.pending.collectAsState()
     passkeyLink?.let { link ->
@@ -294,6 +296,7 @@ fun AuthenticatorApp() {
             entries.filter(tab.includes),
             onTab = { tab = it },
             onAdd = { if (tab == Tab.Codes) page = Page.Add else open(Page.Edit) },
+            onScan = { page = Page.Scan },
             onOpen = { open(Page.Details, it.id) }
         )
     }
@@ -329,6 +332,7 @@ fun EntriesScreen(
     entries: List<Entry>,
     onTab: (Tab) -> Unit,
     onAdd: () -> Unit,
+    onScan: () -> Unit,
     onOpen: (Entry) -> Unit
 ) = Scaffold(
     bottomBar = {
@@ -345,7 +349,7 @@ fun EntriesScreen(
     }
 ) { padding ->
     Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
-        EntryList(tab, entries, onAdd, onOpen)
+        EntryList(tab, entries, onAdd, onScan, onOpen)
     }
 }
 
@@ -354,6 +358,7 @@ private fun EntryList(
     tab: Tab,
     entries: List<Entry>,
     onAdd: () -> Unit,
+    onScan: () -> Unit,
     onOpen: (Entry) -> Unit
 ) {
     val seconds = rememberSeconds()
@@ -367,6 +372,7 @@ private fun EntryList(
         }
         val context = LocalContext.current
         TextButton({ clearCopied(context).also { Store.lock() } }) { Text("Lock") }
+        if (tab == Tab.Passwords) TextButton(onScan) { Text("Scan") }
         IconButton(onClick = onAdd) { Icon(painterResource(R.drawable.ic_add), "Add") }
     }) {
         OutlinedTextField(
