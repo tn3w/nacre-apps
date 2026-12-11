@@ -8,6 +8,7 @@ dependencies {
     implementation(libs.kotpass)
     implementation(libs.credentials)
     implementation(libs.fragment)
+    implementation(libs.okhttp)
     testImplementation(libs.junit)
     testImplementation(libs.json)
 }

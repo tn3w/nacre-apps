@@ -96,8 +96,13 @@ object Cbor {
         when (value) {
             is Int -> integer(output, value.toLong())
             is Long -> integer(output, value)
+            is Boolean -> output.write(if (value) 0xf5 else 0xf4)
             is ByteArray -> bytes(output, 2, value)
             is String -> bytes(output, 3, value.toByteArray())
+            is List<*> -> {
+                head(output, 4, value.size.toLong())
+                value.forEach { write(output, it!!) }
+            }
             is Map<*, *> -> {
                 head(output, 5, value.size.toLong())
                 value.forEach { (key, item) ->
@@ -136,19 +141,22 @@ fun authenticatorData(rpId: String, flags: Int, attested: ByteArray = ByteArray(
     sha256(rpId.toByteArray()) + flags.toByte() + ByteArray(4) + attested
 
 fun clientData(type: String, challenge: String, origin: String) =
-    """{"type":"$type","challenge":${jsonString(challenge)},""" +
-        """"origin":${jsonString(origin)},"crossOrigin":false}"""
+    "{\"type\":\"$type\",\"challenge\":${jsonString(challenge)}," +
+        "\"origin\":${jsonString(origin)},\"crossOrigin\":false}"
+
+private const val QUOTE = '\"'
+private const val BACKSLASH = '\\'
 
 private fun jsonString(text: String) = buildString {
-    append('"')
+    append(QUOTE)
     text.forEach { char ->
         when {
-            char == '"' || char == '\\' -> append('\\').append(char)
+            char == QUOTE || char == BACKSLASH -> append(BACKSLASH).append(char)
             char < ' ' -> append("\\u%04x".format(char.code))
             else -> append(char)
         }
     }
-    append('"')
+    append(QUOTE)
 }
 
 private fun request(json: String): JSONObject {
@@ -188,6 +196,45 @@ private fun privateKey(pem: String): PrivateKey {
     return KeyFactory.getInstance("EC").generatePrivate(spec)
 }
 
+data class CreatedPasskey(
+    val passkey: Passkey,
+    val authData: ByteArray,
+    val publicKey: ByteArray
+)
+
+fun createPasskey(
+    rpId: String,
+    username: String,
+    userHandle: String,
+    origin: String
+): CreatedPasskey {
+    val generator = KeyPairGenerator.getInstance("EC")
+    generator.initialize(ECGenParameterSpec("secp256r1"))
+    val keyPair = generator.generateKeyPair()
+    val credentialId = ByteArray(CREDENTIAL_ID_BYTES).also(SecureRandom()::nextBytes)
+    val length = byteArrayOf(0, CREDENTIAL_ID_BYTES.toByte())
+    val publicKey = coseKey(keyPair.public as ECPublicKey)
+    val attested = AAGUID + length + credentialId + publicKey
+    val authData = authenticatorData(rpId, ASSERTION_FLAGS or ATTESTED, attested)
+    val passkey = Passkey(
+        credentialId = base64Url(credentialId),
+        privateKeyPem = pem(keyPair.private),
+        rpId = rpId,
+        username = username,
+        userHandle = userHandle,
+        origin = origin
+    )
+    return CreatedPasskey(passkey, authData, keyPair.public.encoded)
+}
+
+fun sign(passkey: Passkey, clientDataHash: ByteArray): Pair<ByteArray, ByteArray> {
+    val authData = authenticatorData(passkey.rpId, ASSERTION_FLAGS)
+    val signer = Signature.getInstance("SHA256withECDSA")
+    signer.initSign(privateKey(passkey.privateKeyPem))
+    signer.update(authData + clientDataHash)
+    return authData to signer.sign()
+}
+
 object WebAuthn {
     fun register(
         json: String,
@@ -207,14 +254,9 @@ object WebAuthn {
             throw ExcludedCredentialException()
         }
 
-        val generator = KeyPairGenerator.getInstance("EC")
-        generator.initialize(ECGenParameterSpec("secp256r1"))
-        val keyPair = generator.generateKeyPair()
-        val credentialId = ByteArray(CREDENTIAL_ID_BYTES).also(SecureRandom()::nextBytes)
-        val length = byteArrayOf(0, CREDENTIAL_ID_BYTES.toByte())
-        val publicKey = coseKey(keyPair.public as ECPublicKey)
-        val attested = AAGUID + length + credentialId + publicKey
-        val authData = authenticatorData(rpId, ASSERTION_FLAGS or ATTESTED, attested)
+        val user = request.getJSONObject("user")
+        val (passkey, authData, publicKey) =
+            createPasskey(rpId, user.optString("name"), user.getString("id"), origin)
         val attestation = Cbor.encode(
             mapOf(
                 "fmt" to "none",
@@ -224,24 +266,14 @@ object WebAuthn {
         )
         val challenge = request.getString("challenge")
         val clientData = clientData("webauthn.create", challenge, origin).toByteArray()
-
-        val user = request.getJSONObject("user")
-        val id = base64Url(credentialId)
-        val passkey = Passkey(
-            credentialId = id,
-            privateKeyPem = pem(keyPair.private),
-            rpId = rpId,
-            username = user.optString("name"),
-            userHandle = user.getString("id"),
-            origin = origin
-        )
+        val id = passkey.credentialId
         val response = JSONObject()
             .put("clientDataJSON", base64Url(clientData))
             .put("attestationObject", base64Url(attestation))
             .put("authenticatorData", base64Url(authData))
             .put("transports", JSONArray(listOf("internal", "hybrid")))
             .put("publicKeyAlgorithm", ES256)
-            .put("publicKey", base64Url(keyPair.public.encoded))
+            .put("publicKey", base64Url(publicKey))
         val properties = JSONObject().put("credProps", JSONObject().put("rk", true))
         return passkey to credentialJson(id, response)
             .put("clientExtensionResults", properties)
@@ -270,16 +302,13 @@ object WebAuthn {
         val request = request(json)
         val challenge = request.getString("challenge")
         val clientData = clientData("webauthn.get", challenge, origin).toByteArray()
-        val authData = authenticatorData(passkey.rpId, ASSERTION_FLAGS)
-        val signer = Signature.getInstance("SHA256withECDSA")
-        signer.initSign(privateKey(passkey.privateKeyPem))
         val browserHash = clientDataHash?.takeUnless { origin.startsWith(APK_KEY_HASH) }
-        signer.update(authData + (browserHash ?: sha256(clientData)))
+        val (authData, signature) = sign(passkey, browserHash ?: sha256(clientData))
 
         val response = JSONObject()
             .put("clientDataJSON", base64Url(clientData))
             .put("authenticatorData", base64Url(authData))
-            .put("signature", base64Url(signer.sign()))
+            .put("signature", base64Url(signature))
             .put("userHandle", passkey.userHandle)
         return credentialJson(passkey.credentialId, response)
             .put("clientExtensionResults", JSONObject())

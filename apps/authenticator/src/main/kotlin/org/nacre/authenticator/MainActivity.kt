@@ -65,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -162,6 +163,7 @@ class MainActivity : ComponentActivity() {
         window.isNavigationBarContrastEnforced = false
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         Picker.register(this)
+        receive(intent)
         setContent {
             NacreTheme {
                 val vault by Store.vault.collectAsState()
@@ -172,6 +174,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
+
+    private fun receive(intent: Intent) {
+        val link = intent.dataString ?: return
+        if (isHybridLink(link)) Hybrid.pending.value = link
     }
 
     override fun onStart() {
@@ -253,6 +265,10 @@ fun AuthenticatorApp() {
     val done = { page = Page.Entries }
     val back = { page = if (page == Page.Scan) Page.Add else Page.Entries }
     BackHandler(page != Page.Entries, back)
+    val passkeyLink by Hybrid.pending.collectAsState()
+    passkeyLink?.let { link ->
+        return key(link) { HybridScreen(link) { Hybrid.pending.value = null } }
+    }
 
     fun open(target: Page, id: String? = null) {
         selected = id
@@ -265,7 +281,10 @@ fun AuthenticatorApp() {
             onScan = { page = Page.Scan },
             onNew = { open(Page.Edit) }
         )
-        page == Page.Scan -> ScanScreen(onBack = back, onDone = done)
+        page == Page.Scan -> ScanScreen(back, done) {
+            page = Page.Entries
+            Hybrid.pending.value = it
+        }
         page == Page.Edit -> EditScreen(entry ?: remember { Entry() }, done)
         page == Page.Details && entry != null -> DetailsScreen(entry, done) {
             open(Page.Edit, entry.id)

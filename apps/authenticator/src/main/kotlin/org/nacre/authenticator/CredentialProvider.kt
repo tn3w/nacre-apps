@@ -210,7 +210,7 @@ class CredentialActivity : ComponentActivity() {
                 val existing = entries.mapNotNull { it.passkey }
                 val (passkey, json) =
                     WebAuthn.register(call.requestJson, caller.origin, existing)
-                Store.put(passkeyEntry(caller, passkey))
+                Store.put(passkeyEntry(caller.packageName, passkey))
                 val response = CreatePublicKeyCredentialResponse(json)
                 PendingIntentHandler.setCreateCredentialResponse(result, response)
             }
@@ -266,9 +266,9 @@ class CredentialActivity : ComponentActivity() {
     }
 }
 
-fun passkeyEntry(caller: Caller, passkey: Passkey) = Entry(
-    title = if (passkey.app) "${caller.packageName} · ${passkey.rpId}" else passkey.rpId,
+fun passkeyEntry(packageName: String, passkey: Passkey) = Entry(
+    title = if (passkey.app) "$packageName · ${passkey.rpId}" else passkey.rpId,
     username = passkey.username,
-    url = if (passkey.app) APP_SCHEME + caller.packageName else "https://${passkey.rpId}",
+    url = if (passkey.app) APP_SCHEME + packageName else "https://${passkey.rpId}",
     passkey = passkey
 )

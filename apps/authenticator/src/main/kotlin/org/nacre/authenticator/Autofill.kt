@@ -304,7 +304,13 @@ private fun authDataset(context: Context, form: Form, label: String, mode: Autof
         .setAuthentication(authentication(context, mode))
         .build()
 
+private val DEVICE_LOCK_PACKAGES =
+    setOf("android", "com.android.settings", "com.android.systemui")
+
 class VaultAutofillService : AutofillService() {
+    private fun fillsFor(target: String) =
+        target != packageName && target !in DEVICE_LOCK_PACKAGES
+
     override fun onFillRequest(
         request: FillRequest,
         cancellationSignal: CancellationSignal,
@@ -313,7 +319,7 @@ class VaultAutofillService : AutofillService() {
         val form = parseForm(this, request.fillContexts.last().structure)
             ?: return callback.onSuccess(null)
         val ids = form.fields.filter { it.kind != null }.map { it.id }
-        if (ids.isEmpty() || form.target.packageName == packageName) {
+        if (ids.isEmpty() || !fillsFor(form.target.packageName)) {
             return callback.onSuccess(null)
         }
 
@@ -331,7 +337,7 @@ class VaultAutofillService : AutofillService() {
         val form = parseForm(this, request.fillContexts.last().structure)
             ?: return callback.onSuccess()
         val password = form.value(FieldKind.Password, FieldKind.NewPassword)
-        if (password == null || form.target.packageName == packageName) {
+        if (password == null || !fillsFor(form.target.packageName)) {
             return callback.onSuccess()
         }
         val username = form.value(FieldKind.Username).orEmpty()

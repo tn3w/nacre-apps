@@ -351,7 +351,7 @@ fun PasswordDialog(
 }
 
 @Composable
-fun ScanScreen(onBack: () -> Unit, onDone: () -> Unit) {
+fun ScanScreen(onBack: () -> Unit, onDone: () -> Unit, onPasskey: (String) -> Unit) {
     val context = LocalContext.current
     val permission = Manifest.permission.CAMERA
     var granted by remember {
@@ -366,6 +366,7 @@ fun ScanScreen(onBack: () -> Unit, onDone: () -> Unit) {
     Page("Scan QR code", onBack) {
         if (!granted) return@Page
         QrScanner { text ->
+            if (isHybridLink(text)) return@QrScanner onPasskey(text)
             Store.add(listOfNotNull(parseUri(text)).map(Entry::of))
             onDone()
         }
@@ -425,7 +426,7 @@ private fun decode(image: ImageProxy): String? = image.use {
     runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text }
         .also { reader.reset() }
         .getOrNull()
-        ?.takeIf { text -> parseUri(text) != null }
+        ?.takeIf { text -> parseUri(text) != null || parseHybridQr(text) != null }
 }
 
 private const val MAX_IMPORT_BYTES = 4 shl 20

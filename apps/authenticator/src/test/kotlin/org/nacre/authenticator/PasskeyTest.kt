@@ -219,7 +219,7 @@ class PasskeyTest {
     fun titlesAppPasskeysWithPackage() {
         val whatsapp = APK_KEY_HASH + "d2hhdHNhcHA"
         val (passkey, _) = WebAuthn.register(creation, whatsapp, emptyList())
-        val entry = passkeyEntry(Caller("com.whatsapp", whatsapp, false), passkey)
+        val entry = passkeyEntry("com.whatsapp", passkey)
         assertEquals("androidapp://com.whatsapp", entry.url)
         assertEquals("com.whatsapp · example.com", entry.title)
     }
