@@ -1,5 +1,6 @@
 package org.nacre.chat
 
+import androidx.core.content.edit
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -73,7 +74,7 @@ private fun launchToken(context: Context): String {
         java.util.UUID
             .randomUUID()
             .toString()
-    preferences.edit().putString(TOKEN, token).apply()
+    preferences.edit { putString(TOKEN, token) }
     return token
 }
 

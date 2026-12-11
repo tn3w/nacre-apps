@@ -6,6 +6,7 @@ import android.app.UiModeManager
 import android.content.Intent
 import android.provider.Settings as SystemSettings
 import android.text.format.Formatter
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -479,7 +480,7 @@ private fun BridgeSettings(settings: Settings, activity: Activity) {
 
 @Composable
 fun ServerSettings(server: Server, restart: () -> Unit) {
-    val activity = LocalContext.current as Activity
+    val activity = LocalActivity.current ?: return
     var scanning by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var candidate by remember { mutableStateOf<Server?>(null) }
@@ -646,7 +647,8 @@ private fun LockdownToggle(settings: Settings, activity: Activity) {
             "• Locks immediately, blocks screenshots, uses an incognito keyboard\n" +
             "• Always sends cover traffic\n" +
             "• Makes new chats disappear after 1 week or longer\n" +
-            "• Blocks linking devices and restoring backups\n\n" +
+            "• Blocks linking devices and restoring backups\n" +
+            "• Turns off voice and video calls\n\n" +
             "Chat restarts.",
         "Turn on",
         { confirming = false }

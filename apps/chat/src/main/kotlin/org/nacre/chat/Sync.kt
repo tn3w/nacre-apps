@@ -1,5 +1,6 @@
 package org.nacre.chat
 
+import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -32,6 +33,7 @@ private const val GIVE_UP = 86_400_000L
 private const val REPUBLISH = 3_600_000L
 private val SYNCED = setOf("text", "reaction", "edit", "delete", "timer", "leave")
 
+@SuppressLint("StaticFieldLeak")
 object Sync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val wake = Channel<Unit>(Channel.CONFLATED)

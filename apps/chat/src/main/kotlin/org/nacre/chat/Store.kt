@@ -142,7 +142,8 @@ data class Message(
     val reactions: Map<String, String> = emptyMap(),
     val attachment: Attachment? = null,
     val timer: Int = 0,
-    val expireAt: Long = 0
+    val expireAt: Long = 0,
+    val call: Boolean = false
 ) {
     val mine get() = from.isEmpty()
 
@@ -167,6 +168,7 @@ data class Message(
         .putOpt("attachment", attachment?.toJson())
         .put("timer", timer)
         .put("expireAt", expireAt)
+        .put("call", call)
 
     companion object {
         fun fromJson(json: JSONObject) = Message(
@@ -183,7 +185,8 @@ data class Message(
             reactions = json.optJSONObject("reactions").toMap(JSONObject::getString),
             attachment = json.optJSONObject("attachment")?.let(Attachment::fromJson),
             timer = json.optInt("timer"),
-            expireAt = json.optLong("expireAt")
+            expireAt = json.optLong("expireAt"),
+            call = json.optBoolean("call")
         )
     }
 }

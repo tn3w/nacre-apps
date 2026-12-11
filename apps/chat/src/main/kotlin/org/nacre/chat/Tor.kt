@@ -131,18 +131,31 @@ object Tor {
         return started.port(transport)
     }
 
-    private fun connect(
-        host: String,
-        isolation: String,
-        request: ByteArray
-    ): LocalSocket {
+    val control get() = service?.torControlConnection
+
+    fun stream(host: String, isolation: String, timeout: Int = 20_000): LocalSocket {
         if (!ready) throw IOException("Tor is starting")
         val socket = LocalSocket()
         socket.connect(
             LocalSocketAddress(socks.path, LocalSocketAddress.Namespace.FILESYSTEM)
         )
-        socket.soTimeout = 20_000
-        socks(socket.inputStream, socket.outputStream, isolation, "x", host, 80)
+        socket.soTimeout = timeout
+        runCatching {
+            socks(socket.inputStream, socket.outputStream, isolation, "x", host, 80)
+        }.onFailure {
+            socket.close()
+            throw it
+        }
+        socket.soTimeout = 0
+        return socket
+    }
+
+    private fun connect(
+        host: String,
+        isolation: String,
+        request: ByteArray
+    ): LocalSocket {
+        val socket = stream(host, isolation)
         socket.outputStream.write(request)
         socket.soTimeout = 45_000
         return socket

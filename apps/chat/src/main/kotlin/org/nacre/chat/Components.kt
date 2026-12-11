@@ -1,5 +1,7 @@
 package org.nacre.chat
 
+import androidx.core.graphics.set
+import androidx.core.graphics.createBitmap
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ClipData
@@ -161,11 +163,11 @@ private fun qr(text: String): Bitmap {
     val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0)
     val scale = 8
     val size = matrix.width * scale
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
+    val bitmap = createBitmap(size, size, Bitmap.Config.RGB_565)
     for (x in 0 until size) {
         for (y in 0 until size) {
             val dark = matrix[x / scale, y / scale]
-            bitmap.setPixel(x, y, if (dark) android.graphics.Color.BLACK else -1)
+            bitmap[x, y] = if (dark) android.graphics.Color.BLACK else -1
         }
     }
     return bitmap
@@ -267,6 +269,7 @@ fun security(contact: Contact) = when {
 
 fun preview(message: Message?, group: Boolean): String {
     message ?: return ""
+    if (message.call) return message.text
     val body = when {
         message.deleted -> "This message was deleted"
         message.attachment?.voice == true -> "Voice message"
@@ -279,6 +282,7 @@ fun preview(message: Message?, group: Boolean): String {
 }
 
 fun previewIcon(message: Message?): Int? {
+    if (message?.call == true) return R.drawable.ic_call
     val attachment = message?.attachment?.takeUnless { message.deleted } ?: return null
     return when {
         attachment.voice -> R.drawable.ic_mic

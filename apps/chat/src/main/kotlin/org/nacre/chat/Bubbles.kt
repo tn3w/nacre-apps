@@ -1,5 +1,6 @@
 package org.nacre.chat
 
+import androidx.core.net.toUri
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -75,6 +76,7 @@ fun Bubble(
     now: Long,
     select: () -> Unit
 ) {
+    if (message.call) return CallEntry(message, select)
     val colors = MaterialTheme.colorScheme
     val mine = message.mine
     val corner = if (tail) 4.dp else 18.dp
@@ -221,7 +223,7 @@ private fun MessageText(text: String) {
             TextButton({
                 confirming = false
                 runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(geo)))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, geo.toUri()))
                 }
             }) { Text("Open") }
         },
@@ -418,6 +420,34 @@ private fun Player(uri: Uri, close: () -> Unit) {
                     start()
                 }
             }, Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun CallEntry(message: Message, select: () -> Unit) {
+    val missed = !message.mine && message.text.startsWith("Missed")
+    val colors = MaterialTheme.colorScheme
+    val color = if (missed) colors.error else colors.onSurface
+    Box(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            Modifier.clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .clickable(onClick = select)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(painterResource(R.drawable.ic_call), null, Modifier.size(16.dp), color)
+            Text(message.text, style = MaterialTheme.typography.labelLarge, color = color)
+            Text(
+                DateFormat.format("HH:mm", message.at).toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
         }
     }
 }

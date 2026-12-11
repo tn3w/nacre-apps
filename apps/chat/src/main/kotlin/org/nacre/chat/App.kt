@@ -1,5 +1,7 @@
 package org.nacre.chat
 
+import androidx.core.net.toUri
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.app.Notification
@@ -11,7 +13,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.Uri
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.PowerManager
 import android.provider.Settings
 import java.io.File
@@ -28,10 +31,26 @@ class ChatApplication : Application() {
         Sync.housekeeping()
         val importance = NotificationManager.IMPORTANCE_HIGH
         val quiet = NotificationManager.IMPORTANCE_MIN
+        val ringtone = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .build()
+        val calls = NotificationChannel(
+            CALLS_CHANNEL,
+            "Incoming calls",
+            importance
+        ).apply {
+            setSound(
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                ringtone
+            )
+            enableVibration(true)
+        }
         getSystemService(NotificationManager::class.java).createNotificationChannels(
             listOf(
                 NotificationChannel(MESSAGES_CHANNEL, "Messages", importance),
-                NotificationChannel(CONNECTION_CHANNEL, "Background connection", quiet)
+                NotificationChannel(CONNECTION_CHANNEL, "Background connection", quiet),
+                calls,
+                NotificationChannel(ONGOING_CHANNEL, "Ongoing calls", quiet)
             )
         )
     }
@@ -59,6 +78,7 @@ class SyncService : Service() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         if (!Store.settings.value.background) return
         context.startForegroundService(Intent(context, SyncService::class.java))
     }
@@ -99,13 +119,14 @@ fun notifyMessage(context: Context, chat: String) {
     ).notify(chat, 1, notification)
 }
 
+@SuppressLint("BatteryLife")
 fun exemptFromDoze(activity: Activity, force: Boolean = false) {
     val power = activity.getSystemService(PowerManager::class.java)
     if (power.isIgnoringBatteryOptimizations(activity.packageName)) return
     val asked = File(activity.filesDir, "doze-asked")
     if (asked.exists() && !force) return
     asked.writeText("")
-    val uri = Uri.parse("package:${activity.packageName}")
+    val uri = "package:${activity.packageName}".toUri()
     val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, uri)
     runCatching { activity.startActivity(intent) }
 }

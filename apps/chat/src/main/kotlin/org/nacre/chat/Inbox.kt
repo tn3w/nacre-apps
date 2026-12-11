@@ -250,6 +250,12 @@ object Inbox {
 
             "retry" -> Sync.unkey(sender)
 
+            "call" -> if (chat == sender) Calls.offered(Sync.context, sender, json)
+
+            "answer" -> if (chat == sender) Calls.answered(sender, json)
+
+            "hangup", "busy", "decline" -> Calls.signaled(Sync.context, sender, json)
+
             "profile", "hello" -> {
                 rename(sender, json)
                 moved(sender, json)

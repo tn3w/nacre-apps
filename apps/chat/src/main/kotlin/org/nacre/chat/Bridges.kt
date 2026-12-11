@@ -1,7 +1,7 @@
 package org.nacre.chat
 
-import android.app.Activity
 import android.graphics.BitmapFactory
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +67,7 @@ fun BridgeScreen() {
 
 @Composable
 fun BridgeDialog(dismiss: () -> Unit) {
-    val activity = LocalContext.current as Activity
+    val activity = LocalActivity.current ?: return
     Dialog(dismiss) {
         Surface(shape = RoundedCornerShape(28.dp)) {
             Column(Modifier.padding(top = 24.dp)) {

@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import java.io.File
 import kotlinx.coroutines.delay
 
 private val reactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
@@ -101,7 +102,7 @@ fun ThreadScreen(chat: String, onBack: () -> Unit, onOpen: (String) -> Unit) {
     var editing by remember { mutableStateOf<Message?>(null) }
     var selected by remember { mutableStateOf<Message?>(null) }
     var forwarding by remember { mutableStateOf<Message?>(null) }
-    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val thread =
         remember(messages, chat) {
             messages.filter { it.chat == chat }.sortedByDescending { it.at }
@@ -181,6 +182,9 @@ fun ThreadScreen(chat: String, onBack: () -> Unit, onOpen: (String) -> Unit) {
                     val members = group?.members?.size ?: 0
                     HeaderSubtitle(subtitle, settings.timer(chat), members)
                 }
+            }
+            if (contact != null && !settings.lockdown) {
+                CallButtons(contact.mailbox)
             }
             IconButton({ info = true }) {
                 Icon(painterResource(R.drawable.ic_more), "Details")
@@ -662,12 +666,11 @@ private fun Action(icon: Int, label: String, onClick: () -> Unit) {
 
 @Composable
 private fun ForwardDialog(dismiss: () -> Unit, pick: (String) -> Unit) {
-    val blocked = Store.settings.value.blocked
+    val settings by Store.settings.collectAsState()
+    val contacts by Store.contacts.collectAsState()
+    val groups by Store.groups.collectAsState()
     val chats =
-        Store.contacts.value
-            .map { it.mailbox }
-            .filter { it !in blocked } +
-            Store.groups.value.map { it.key }
+        contacts.map { it.mailbox }.filter { it !in settings.blocked } + groups.map { it.key }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Forward to") },
@@ -685,4 +688,57 @@ private fun ForwardDialog(dismiss: () -> Unit, pick: (String) -> Unit) {
         confirmButton = {},
         dismissButton = { TextButton(dismiss) { Text("Cancel") } }
     )
+}
+
+@Composable
+private fun CallButtons(peer: String) {
+    val context = LocalContext.current
+    val noted = File(context.filesDir, "call-note")
+    var pending by remember { mutableStateOf<Boolean?>(null) }
+    var note by remember { mutableStateOf<Boolean?>(null) }
+    val permissions = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        val video = pending ?: return@rememberLauncherForActivityResult
+        pending = null
+        if (granted[Manifest.permission.RECORD_AUDIO] == true) {
+            Calls.start(context, peer, video)
+        }
+    }
+    fun call(video: Boolean) {
+        if (!noted.exists()) return run { note = video }
+        pending = video
+        val wanted = listOfNotNull(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.CAMERA.takeIf { video }
+        )
+        permissions.launch(wanted.toTypedArray())
+    }
+    IconButton({
+        call(false)
+    }) { Icon(painterResource(R.drawable.ic_call), "Voice call") }
+    IconButton({
+        call(true)
+    }) { Icon(painterResource(R.drawable.ic_video), "Video call") }
+    note?.let { video ->
+        AlertDialog(
+            onDismissRequest = { note = null },
+            title = { Text("Calls over Tor") },
+            text = {
+                Text(
+                    "Calls are end-to-end encrypted and go through Tor, so voice " +
+                        "and video arrive about half a second late. Pause briefly " +
+                        "before you answer."
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    noted.writeText("")
+                    note = null
+                    call(video)
+                }) { Text("Call") }
+            },
+            dismissButton = { TextButton({ note = null }) { Text("Cancel") } }
+        )
+    }
 }
