@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
@@ -50,6 +51,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -551,6 +553,18 @@ private val GET_INFO_RESPONSE = mapOf(
     9 to listOf("cable", "hybrid", "internal")
 )
 
+private fun hybridError(context: Context, error: Throwable): String {
+    val network = context.checkSelfPermission(Manifest.permission.INTERNET)
+    return when {
+        error is HybridException -> error.message.orEmpty()
+        network != PackageManager.PERMISSION_GRANTED ->
+            "Allow Network for Authenticator in Settings, then try again."
+        error is TimeoutCancellationException -> "The computer did not respond in time."
+        error is IOException -> "Could not reach the passkey relay. Check your connection."
+        else -> "The connection failed (${error.javaClass.simpleName}). Try again."
+    }
+}
+
 private class Question(val title: String, val choices: List<String>) {
     val answer = CompletableDeferred<Int?>()
 }
@@ -577,7 +591,7 @@ fun HybridScreen(link: String, onDone: () -> Unit) {
         }
         status = runCatching { session.run(link) }.fold(
             { "Done. Continue on your computer." },
-            { (it as? HybridException)?.message ?: "The connection failed. Try again." }
+            { hybridError(context, it) }
         )
     }
 
