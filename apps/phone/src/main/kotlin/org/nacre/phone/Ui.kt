@@ -38,6 +38,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -195,6 +196,9 @@ fun Dialpad(
     onLongPress: (Char) -> Unit = {},
 ) {
     val view = LocalView.current
+    val press by rememberUpdatedState(onPress)
+    val release by rememberUpdatedState(onRelease)
+    val longPress by rememberUpdatedState(onLongPress)
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
         KEYS.chunked(3).forEach { row ->
             Row {
@@ -210,11 +214,11 @@ fun Dialpad(
                                         view.performHapticFeedback(
                                             HapticFeedbackConstants.KEYBOARD_TAP,
                                         )
-                                        onPress(key)
+                                        press(key)
                                         tryAwaitRelease()
-                                        onRelease()
+                                        release()
                                     },
-                                    onLongPress = { onLongPress(key) },
+                                    onLongPress = { longPress(key) },
                                 )
                             },
                         Arrangement.Center,
