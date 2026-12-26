@@ -16,7 +16,7 @@ class NacreAppPlugin : Plugin<Project> {
 
         project.extensions.configure<ApplicationExtension> {
             namespace = "$DOMAIN.${project.name}"
-            compileSdk { version = release(ANDROID_SDK) { minorApiLevel = 1 } }
+            compileSdk { version = release(ANDROID_SDK) { minorApiLevel = 2 } }
             defaultConfig {
                 applicationId = namespace
                 minSdk = ANDROID_SDK
@@ -47,7 +47,7 @@ class NacreLibraryPlugin : Plugin<Project> {
 
         project.extensions.configure<LibraryExtension> {
             namespace = "$DOMAIN.${project.name}"
-            compileSdk { version = release(ANDROID_SDK) { minorApiLevel = 1 } }
+            compileSdk { version = release(ANDROID_SDK) { minorApiLevel = 2 } }
             defaultConfig.minSdk = ANDROID_SDK
             buildFeatures.compose = true
         }

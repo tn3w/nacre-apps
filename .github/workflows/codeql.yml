@@ -42,7 +42,12 @@ jobs:
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended
 
-      - run: ./gradlew --no-daemon compileDebugKotlin
-        if: matrix.build-mode == 'manual'
+      # CodeQL cannot read Kotlin 2.5 yet, so only this scan compiles with an older one.
+      - if: matrix.build-mode == 'manual'
+        run: |
+          sed -i 's/^kotlin = .*/kotlin = "2.4.21"/' gradle/libs.versions.toml
+          ./gradlew --no-daemon compileDebugKotlin
 
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
